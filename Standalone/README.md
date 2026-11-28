@@ -22,7 +22,7 @@ From the workspace, run `python3 Standalone/build.py`. It packages the locally p
 
 - **General:** the virtual SD card (**Insert 4 GB Card** creates a sparse FAT32 image, **Choose Image…** attaches a raw image, **Eject** removes it; each restarts the camera) and the live-view input photo. On first use of a card the camera may ask to create its image database: choose **Enter** and wait for **Complete**.
 - **Display:** LCD refresh rate (4, 8 or 15 fps of host display work; the camera runs at the same speed), LCD scaling (smooth or sharp pixels), screenshots.
-- **Engine:** GPU threads (host threads for large GPU draws, applied on the next start), the root shell on UART 2, the camera speaker (the camera's own beeps through the Mac's sound output; turn on Setup › Audio signals in the camera; applied on the next start) and the data folder.
+- **Engine:** GPU threads (host threads for large GPU draws, applied on the next start), the root shell on UART 2, the camera speaker (the camera's own beeps through the Mac's sound output; turn on Setup › Audio signals in the camera; also in the workbench's Hardware section, takes effect at once) and the data folder.
 - **Controls:** the keyboard reference.
 
 ## Camera artwork

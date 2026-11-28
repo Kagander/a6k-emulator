@@ -140,6 +140,8 @@ struct InspectorDock: View {
                 }
             }
             Toggle("Eye at the viewfinder", isOn: $camera.viewfinderOnly)
+            Toggle("Speaker", isOn: $camera.speaker)
+                .help("The camera's beeps through the Mac's sound output. Needs Setup › Audio signals On in the camera.")
             Toggle("Keep awake", isOn: $camera.keepAwake)
                 .help("Presses the flash pop-up button every 30 s, which holds off the camera's power save")
             HStack {

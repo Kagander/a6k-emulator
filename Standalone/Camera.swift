@@ -320,9 +320,23 @@ final class Camera: ObservableObject {
     @Published var gpuThreads = UserDefaults.standard.object(forKey: "gpuThreads") as? Int ?? 4 {
         didSet { UserDefaults.standard.set(gpuThreads, forKey: "gpuThreads") }
     }
-    /// Camera speaker through the Mac's sound output (QEMU -audiodev coreaudio, else none); applies on the next start.
+    /// Camera speaker through the Mac's sound output. The engine always opens CoreAudio; off mutes the
+    /// engine's speaker output at once (QOM /machine/audio muted) while the camera keeps running its sounds.
     @Published var speaker = UserDefaults.standard.object(forKey: "speaker") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(speaker, forKey: "speaker") }
+        didSet {
+            UserDefaults.standard.set(speaker, forKey: "speaker")
+            let muted = !speaker
+            queue.async { self.applySpeaker(muted: muted) }
+        }
+    }
+
+    /// Call on the emulation queue.
+    private func applySpeaker(muted: Bool) {
+        guard let qmp else { return }
+        do {
+            try qmp.send("qom-set", ["path": "/machine/audio", "property": "muted", "value": muted])
+            if inspectorActive { logInspector("Input", "speaker · \(muted ? "muted" : "on")") }
+        } catch { logInspector("Engine", error.localizedDescription) }
     }
     @Published private(set) var cardURL = UserDefaults.standard.string(forKey: "sdImage").map {
         URL(fileURLWithPath: $0)
@@ -456,7 +470,7 @@ final class Camera: ObservableObject {
                                  "-serial", "null", "-serial", "null",
                                  "-serial", serial ? "unix:\(self.shellSocket.path),server=on,wait=off" : "file:\(uart)",
                                  "-D", trace, "-gdb", "unix:\(self.debuggerSocket.path),server=on,wait=off",
-                                 "-audiodev", sound ? "coreaudio,id=snd0" : "none,id=snd0"]
+                                 "-audiodev", "coreaudio,id=snd0"]
                 if let card {
                     let path = card.path.replacingOccurrences(of: ",", with: ",,")
                     arguments += ["-drive", "if=sd,format=raw,file=\(path)"]
@@ -467,6 +481,7 @@ final class Camera: ObservableObject {
                 }
                 self.qmp = try QMP(binary: assets.appendingPathComponent("qemu-system-arm"), arguments: arguments, log: handle,
                                    environment: ["A6K_GPU_THREADS": String(threads)])
+                if !sound { self.applySpeaker(muted: true) }
                 // The shell client reads all the time, so the UART never backs up into the guest.
                 if serial { self.shell.connect(to: self.shellSocket.path) }
                 self.canRetryDisplay = !recovering
@@ -1072,7 +1087,7 @@ struct CameraSettings: View {
             }
             Section("Sound") {
                 Toggle("Camera speaker", isOn: $camera.speaker)
-                Text("Plays the camera's own beeps (focus lock, self-timer, menu warnings) through the Mac's sound output. Turn on Setup › Audio signals on the camera. Applies the next time the camera starts.")
+                Text("Plays the camera's own beeps (focus lock, self-timer, menu warnings) through the Mac's sound output. Turn on Setup › Audio signals on the camera. Also in the workbench's Hardware section; takes effect at once.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Guest shell") {

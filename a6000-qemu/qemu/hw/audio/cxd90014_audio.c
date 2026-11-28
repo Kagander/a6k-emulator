@@ -35,7 +35,9 @@
  * The player advances on the virtual clock, so what the guest reads does
  * not depend on the host's sound device; decoded samples go through a
  * small FIFO to a QEMU audio voice (-audiodev, machine property
- * audiodev=; any backend including none and wav).
+ * audiodev=; any backend including none and wav).  The QOM property
+ * "muted" (/machine/audio) silences the host output at run time; the
+ * guest-visible player is unaffected.
  *
  * Everything else in the block (input paths, filters, the three PCM ring
  * channels at +0x1000/+0x1400/+0x1800) keeps register-file behaviour:
@@ -102,6 +104,7 @@ struct CXDAudioState {
 
     int16_t fifo[FIFO_LEN];
     unsigned rd, wr;            /* free-running indices */
+    bool muted;                 /* QOM "muted": host speaker off, player runs */
     int log;
     FILE *dump;                 /* A6K_AUDIO_DUMP=FILE: raw s16 16 kHz output */
 };
@@ -184,7 +187,7 @@ static int sn_gain_q8(CXDAudioState *s)
      * step size is not known; 3 dB per step, volume 0 = off.
      */
     static const int q8[8] = { 256, 181, 128, 91, 64, 45, 32, 0 };
-    if (reg(s, SN_MUTE) & 1) {
+    if (s->muted || (reg(s, SN_MUTE) & 1)) {
         return 0;
     }
     return q8[(reg(s, SN_GAIN) >> 12) & 7];
@@ -396,9 +399,22 @@ static void aip_reset(DeviceState *dev)
     }
 }
 
+static bool aip_get_muted(Object *obj, Error **errp)
+{
+    return CXD90014_AUDIO(obj)->muted;
+}
+
+static void aip_set_muted(Object *obj, bool value, Error **errp)
+{
+    CXD90014_AUDIO(obj)->muted = value;
+}
+
 static void aip_init(Object *obj)
 {
     CXDAudioState *s = CXD90014_AUDIO(obj);
+
+    /* settable while running (qom-set /machine/audio muted true) */
+    object_property_add_bool(obj, "muted", aip_get_muted, aip_set_muted);
 
     memory_region_init_io(&s->mr, obj, &aip_ops, s, "cxd90014-audio", AIP_SIZE);
     sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->mr);
