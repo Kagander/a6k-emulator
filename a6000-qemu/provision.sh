@@ -30,8 +30,8 @@ IMG="${1:-$E/data/NAND.BIN}"; [ -f "$IMG" ] || IMG="$R/backup/NAND.BIN"; OUT="${
 mkdir -p "$(dirname "$OUT")"; rm -f "$OUT.tmp"
 python3 -I "$E/provision/mkinitramfs.py" "$E/provision/prov.cpio" init.sh
 LOG="$E/state/provision.log"
-"$E/qemu/build/qemu-system-arm" -M "sony-a6000,debug-console=on,nand=$OUT.tmp,provision=$IMG" \
-  -m 1G -kernel "$F/vmlinux.bin" -initrd "$E/provision/prov.cpio" \
+"$E/qemu/build/qemu-system-arm" -M "sony-a6000,debug-console=on,nand=$OUT.tmp,provision=$IMG,audiodev=snd0" \
+  -audiodev none,id=snd0 -m 1G -kernel "$F/vmlinux.bin" -initrd "$E/provision/prov.cpio" \
   -display none -serial null -serial null -serial file:"$LOG" -monitor none &  # debug-console = ttyAM1 = UART2 (3rd -serial)
 QP=$!
 for i in $(seq 1 240); do

@@ -1,4 +1,78 @@
-# Audio (microphone, speaker, operation beep): static + dynamic RE (fw 1.10)
+# Audio (microphone, speaker, operation beep)
+
+## α6000 system software 3.21: system-sound player (modelled, 2026-11-28)
+
+Addresses are `av-cam.bin` VAs unless noted. Found by logging the AudioIp register traffic (`-d unimp`) while
+the 2-second self-timer counted down, and by decompiling the accessors that touch it in IDA.
+`hw/audio/cxd90014_audio.c` implements this.
+
+**Path.** On this camera the beeps do not use the PCM ring channels the a5000 notes below guess at. av-cam
+copies the sound file from `/usr/share/avsystemsound/` into a buffer, unchanged, and starts a dedicated
+**system-sound player** in the AudioIp block. For example, `Dslr_Emnt_SelfTimer_2sec.bin` lands at PA
+`0x8E699000` and `Dslr_Emnt_Shutter_Sha.bin` at `0x93357200`. No interrupt is used: the driver polls the
+status once per frame.
+
+| Offset | Access | Meaning | Evidence |
+| --- | --- | --- | --- |
+| +0x1C00 | W | ring base (PA) | `43931F98`; trace `0x8E699000` |
+| +0x1C04 | W | ring size | `43931FB0`; trace `0xC800` |
+| +0x1C0C | W | play start (PA) | `43931FC8` |
+| +0x1C14 | R | current address | `43932168`, read after the latch |
+| +0x1C18 | W | play end (PA, exclusive) | `43931FE0`; start + file size |
+| +0x1C1C | R | bits 1:0: 1 while playing | `4393217C`; 0 ends the request (`43930080` state 1 → 2) |
+| +0x1C2C | RMW | bit 0 enable | `43931FF8` |
+| +0x1C30 | RMW | command byte (low 8 bits) | `43932020` |
+| +0x1C34 | R | bits 2:0: sounds queued; must be 0 to start | `43932194`; `439306C0` returns 2 otherwise |
+| +0x1C60 | RMW | bit 0 kick (runs +0x1C30), bit 16 status latch | `43932040`, `4393205C` |
+| +0x3904 | RMW | bits 14:12 = 7 - volume (`43B4A1D6`, volume 0..7); bits 0, 4, 20, 24 init flags | `43931D4C` |
+| +0x3908 | RMW | bit 0 mute; set and cleared around the stop commands | `43931D98`, `43B4A30E` |
+| +0x3800–0x383C | W | 16 filter coefficients at init (`43B4A13E`, two tables) | not modelled |
+
+Bits 0 and 16 of +0x1C60 must clear themselves. The driver sets bit 16 with a read-modify-write on every
+status poll. With a sticky bit 0, each poll repeated the last command.
+
+**Commands** (`439306C0` start and repeat, `43930748` stop):
+* `0xF1`: play start..end. If a sound is already playing and the driver is repeating a looped sound, it
+  goes into the queue instead (+0x1C34).
+* `0xFF`: stop at once. A new request sends this, with zero addresses, while the previous sound still plays.
+* `0xD5`: finish the current sound at the new end written to +0x1C18.
+* `0xBF`: stop at once.
+
+The driver mutes (+0x3908) around `0xFF` and `0xBF` only.
+
+**Sample format.** The files are 32-byte blocks: one header byte, then 31 signed 8-bit samples. The header's
+low nibble e (0..8) is a power-of-two gain, so each 16-bit sample is the stored byte shifted left by e. Bit 4
+does not change the level: a least-squares fit of block-to-block continuity over all 24 files gives the same
+gain for `0x0n` and `0x1n`. The format is mono at **16 kHz**:
+* `FocusLock` is two 46 ms pips with a 35 ms gap.
+* The self-timer tone is G5 (783 Hz) plus harmonics.
+* The menu and wheel ticks peak at 5–7 kHz. At 48 kHz they would sit at 15–22 kHz and the focus pips would be
+  15 ms long.
+
+**Volume.** av-cam stores a volume per sound kind (`4356CCD4` StockVolume, `4356CDA8` SetVolume) and sends it
+before each request. The self-timer beeps arrive with volume 7 (field 0) and the speaker shutter sounds Ka/Sha
+with volume 0 (field 7). The α6000 has a mechanical shutter, so those stay silent. The dB size of one step is
+not known; the model uses 3 dB, with volume 0 = off.
+
+**Verified** (headless, clones of the user's camera, 2026-11-28):
+* Setup › Audio signals On, Drive › Self-timer 2 s, full press.
+* av-cam sends six `0xF1` self-timer plays, then Ka and Sha (silent), and the shot completes. Playback works
+  afterwards.
+* The player's output contains the self-timer file six times, bit-exact.
+* The `coreaudio` voice, recorded with HMP `wavcapture`, holds all six beeps (normalised correlation with the
+  decoded file ≥ 0.995).
+* `-audiodev none` and `-audiodev wav` run the same way.
+* Not exercised: focus lock (needs AF with a lens), the caution sound, menu beeps (most are not requested by
+  this model's UI, see §2.1), and the queue path for looped sounds.
+
+**Not modelled: movie sound.** Movie playback needs a movie on the card, the H.264 decoder and the SA DSP audio
+decoders (`sa_aaclcdec.bin`, `sa_ac3dec.bin`), none of which the emulator has. The emulator also cannot record
+movies, so the decoded PCM never reaches the three ring channels at +0x1000/+0x1400/+0x1800, and their
+semantics below are still the a5000 guesses. The model keeps register-file behaviour for them. The Setup ›
+Volume Settings item controls that movie playback volume.
+
+---------------------------------------------------------------------------------------------------
+## a5000 (fw 1.10) notes
 
 Scope: what the a5000 firmware uses for audio, who owns it, what happens in the emulator today, and the
 smallest model that keeps audio from ever blocking (plus an optional path to host sound).

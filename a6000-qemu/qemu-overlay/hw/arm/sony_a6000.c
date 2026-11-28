@@ -2455,6 +2455,20 @@ static void a6k_init(MachineState *ms)
     }
     a6k_apply_mode_dial(s);
 
+    /*
+     * AudioIp: system sounds (beeps, shutter) to the host's sound device
+     * (docs/reference/RE_AUDIO.md).  -audiodev ID and audiodev=ID choose
+     * the backend; without one QEMU picks its default.
+     */
+    {
+        DeviceState *aip = qdev_new("cxd90014-audio");
+        if (ms->audiodev) {
+            qdev_prop_set_string(aip, "audiodev", ms->audiodev);
+        }
+        sysbus_realize_and_unref(SYS_BUS_DEVICE(aip), &error_fatal);
+        sysbus_mmio_map_overlap(SYS_BUS_DEVICE(aip), 0, 0xF3420000, 0);
+    }
+
     /* control-wheel TPU counter (docs/reference/RE_WHEEL_ZOOM_DATE.md 1) */
     s->jog = qdev_new(TYPE_CXD90014_JOG);
     sysbus_realize_and_unref(SYS_BUS_DEVICE(s->jog), &error_fatal);
@@ -3269,6 +3283,7 @@ static void a6k_class_init(ObjectClass *oc, const void *data)
 {
     MachineClass *mc = MACHINE_CLASS(oc);
 
+    machine_add_audiodev_property(mc);
     object_class_property_add_bool(oc, "submicro", a6k_get_smc, a6k_set_smc);
     object_class_property_set_description(oc, "submicro",
         "Sub-micro (power micro) HLE replaying the real camera's frames");

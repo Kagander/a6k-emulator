@@ -27,6 +27,10 @@
 #      A6K_LOADER=<cpio>     stage-1 loader initramfs (default provision/loader.cpio)
 #      A6K_HANDOFF=<file>    bootloader hand-off page (default data/handoff_80021000.bin)
 #      A6K_FW=<dir>          unpacked official 3.21 updater (default ./firmware)
+#      A6K_AUDIO=<driver>    QEMU audio backend for the camera speaker
+#                            (default coreaudio on macOS, else QEMU's
+#                            default; none = silent, e.g. headless runs;
+#                            wav records to a6k.wav)
 E="$(cd "$(dirname "$0")" && pwd)"
 R="$(dirname "$E")"   # optional parent checkout (firmware/, backup/ next to this repo)
 # unpacked official updater: $A6K_FW, else ./firmware, else ../firmware
@@ -61,7 +65,15 @@ if [ -z "${A6K_LOADER:-}" ] && { [ ! -f "$LOADER" ] || [ "$E/provision/loader.sh
      [ "$E/provision/mkinitramfs.py" -nt "$LOADER" ] || [ "$E/provision/a6kcopy" -nt "$LOADER" ]; }; then
   A6K_FW="$FW" python3 -I "$E/provision/mkinitramfs.py" "$LOADER" loader.sh >/dev/null || exit 1
 fi
+# camera speaker (hw/audio/cxd90014_audio.c): -audiodev snd0, machine audiodev=snd0
+AUD="${A6K_AUDIO:-}"
+[ -z "$AUD" ] && [ "$(uname)" = Darwin ] && AUD=coreaudio
+AUDIO=()
+if [ -n "$AUD" ]; then
+  if [ "$AUD" = wav ]; then AUDIO=(-audiodev wav,id=snd0,path=a6k.wav); else AUDIO=(-audiodev "$AUD,id=snd0"); fi
+  M="$M,audiodev=snd0"
+fi
 exec "$QEMU" \
   -M "$M,submicro=on,submicro-frames=${A6K_SMFRAMES:-$DATA/submicro_frames.bin},nand=$NAND,loader=$LOADER,preload=${A6K_HANDOFF:-$DATA/handoff_80021000.bin}@0x80021000" \
   -m $RAM -kernel "$F/vmlinux.bin" \
-  ${A6K_SD:+-drive if=sd,file=$A6K_SD,format=raw} ${SER[@]+"${SER[@]}"} "$@"
+  ${A6K_SD:+-drive if=sd,file=$A6K_SD,format=raw} ${SER[@]+"${SER[@]}"} ${AUDIO[@]+"${AUDIO[@]}"} "$@"

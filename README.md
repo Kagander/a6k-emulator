@@ -39,7 +39,8 @@ The Top view, with the shutter, power lever, mode dial and control dial.
 | Android camera apps (installed over the emulated USB cable), e.g. DoomCam with Freedoom at about 28 fps | Works |
 | Developer workbench: root shell, logcat, QEMU monitor, CPU and GPU telemetry, GDB, app and storage tools | Works; see [Developer workbench](#developer-workbench) for the limits |
 | Movie recording | Not emulated (the MOVIE button shows a notice) |
-| Lens, sensor image, Wi-Fi, NFC, audio | Not emulated |
+| Camera speaker: beeps such as the self-timer countdown (Setup › Audio signals), played on the Mac | Works |
+| Movie sound, lens, sensor image, Wi-Fi, NFC | Not emulated |
 
 ## Requirements
 
@@ -106,7 +107,7 @@ Click the controls on the rendered body, or use the keyboard. **?** shows each k
 
 - **Without a lens** the camera only releases the shutter when *Release w/o Lens* is *Enable* and *AF w/ shutter* is *Off* (MENU → Custom Settings, page 3).
 - **Settings → General** chooses the virtual SD card (create a 4 GB card, attach a raw image, eject) and the photo used as the scene.
-- **Settings → Display** sets the LCD refresh rate and scaling. **Settings → Engine** sets the GPU threads and opens the data folder (`~/Library/Application Support/A6K Emulator`).
+- **Settings → Display** sets the LCD refresh rate and scaling. **Settings → Engine** sets the GPU threads, turns the camera speaker on or off and opens the data folder (`~/Library/Application Support/A6K Emulator`).
 - The camera goes into power save after its own *Power Saving Start Time* (1 minute by default; change it in the camera's Setup menu).
 - **Camera apps** install like on the real camera with [Sony-PMCA-RE](https://github.com/ma1co/Sony-PMCA-RE) and the virtual USB cable backend in `a6000-qemu/tools/pmca-socket/`, or from the workbench's Apps tab (below).
 

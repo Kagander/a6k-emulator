@@ -1,0 +1,434 @@
+/*
+ * CXD90014 "AudioIp" block at 0xF3420000 (16 KiB): the camera's audio
+ * engine.  av-cam 3.21 drives it directly (no Linux driver); see
+ * docs/reference/RE_AUDIO.md for the register map and how it was found.
+ *
+ * Modelled: the system-sound player at +0x1C00, which plays the camera's
+ * beeps and shutter sounds (Setup > Audio signals) through the speaker.
+ * av-cam copies a file from /usr/share/avsystemsound into a buffer and
+ * points the player at it:
+ *
+ *   +0x1C00 ring base (PA)        +0x1C04 ring size (bytes)
+ *   +0x1C0C play start (PA)       +0x1C18 play end (PA, exclusive)
+ *   +0x1C14 R: current address    +0x1C1C R: bits 1:0 = 1 while playing
+ *   +0x1C2C bit 0 enable          +0x1C30 command byte (below)
+ *   +0x1C34 R: bits 2:0 sounds queued behind the current one
+ *   +0x1C60 bit 0 kick (executes +0x1C30), bit 16 latch status; both
+ *           clear themselves
+ *   +0x3904 bits 14:12 7 - volume (volume 0..7, 0 = off)
+ *   +0x3908 bit 0 mute
+ *
+ * Commands (av-cam 439306C0 / 43930748): 0xF1 plays start..end, or
+ * queues it behind the current sound when one is playing; 0xD5 finishes
+ * the current sound at the new end; 0xFF and 0xBF stop at once (av-cam
+ * mutes around both, +0x3908).  A new request sends 0xFF first if a sound
+ * is still playing.  The queue is how the driver chains repeats of looped
+ * sounds (it queues the next one whenever +0x1C34 reads 0); that path is
+ * read from the driver, the sounds tested so far play once.
+ *
+ * Sample format (the files themselves): 32-byte blocks, one header byte
+ * and 31 signed 8-bit samples; the header's low nibble e (0..8) scales
+ * the block to 16 bits (sample << e), bit 4 does not change the level.
+ * Mono, 16 kHz: the focus-lock sound is two 46 ms pips, the self-timer
+ * tone is G5 with its harmonics, the menu ticks peak at 5-7 kHz.
+ *
+ * The player advances on the virtual clock, so what the guest reads does
+ * not depend on the host's sound device; decoded samples go through a
+ * small FIFO to a QEMU audio voice (-audiodev, machine property
+ * audiodev=; any backend including none and wav).
+ *
+ * Everything else in the block (input paths, filters, the three PCM ring
+ * channels at +0x1000/+0x1400/+0x1800) keeps register-file behaviour:
+ * reads return the last value written.
+ *
+ * A6K_AUDIO_LOG=1 prints player commands to stderr, =2 also the status
+ * reads; A6K_AUDIO_DUMP=FILE writes the player's output as raw s16 mono
+ * 16 kHz.
+ */
+
+#include "qemu/osdep.h"
+#include "hw/sysbus.h"
+#include "hw/qdev-properties.h"
+#include "audio/audio.h"
+#include "system/address-spaces.h"
+#include "qemu/timer.h"
+#include "qemu/log.h"
+#include "qemu/module.h"
+#include "qapi/error.h"
+#include "qom/object.h"
+
+#define TYPE_CXD90014_AUDIO "cxd90014-audio"
+OBJECT_DECLARE_SIMPLE_TYPE(CXDAudioState, CXD90014_AUDIO)
+
+#define AIP_SIZE        0x4000
+#define SN_BASE         0x1C00
+#define SN_SIZE         0x1C04
+#define SN_START        0x1C0C
+#define SN_POS          0x1C14
+#define SN_END          0x1C18
+#define SN_STAT         0x1C1C
+#define SN_EN           0x1C2C
+#define SN_CMD          0x1C30
+#define SN_PEND         0x1C34
+#define SN_CTRL         0x1C60
+#define SN_GAIN         0x3904
+#define SN_MUTE         0x3908
+
+#define SN_RATE         16000
+#define SN_BLOCK        32
+#define SN_PER_BLOCK    31
+#define TICK_NS         (5 * SCALE_MS)
+#define FIFO_LEN        8192            /* samples, 0.5 s */
+#define FIFO_MAX        (SN_RATE / 4)   /* drop beyond 250 ms of backlog */
+
+struct CXDAudioState {
+    SysBusDevice parent_obj;
+    MemoryRegion mr;
+    QEMUSoundCard card;
+    SWVoiceOut *voice;
+    QEMUTimer *timer;
+    uint32_t regs[AIP_SIZE / 4];
+
+    /* system-sound player */
+    bool playing;
+    bool queued;                /* 0xF1 while playing: q_start..q_end next */
+    uint32_t cur, end;          /* PA of the next block, end (exclusive) */
+    uint32_t q_start, q_end;
+    int16_t blk[SN_PER_BLOCK];
+    int blk_pos;                /* next sample in blk, SN_PER_BLOCK = empty */
+    int64_t last_ns;
+    int64_t frac;               /* sample-clock remainder, ns * rate */
+    int tail;                   /* ticks to keep the voice open after a sound */
+
+    int16_t fifo[FIFO_LEN];
+    unsigned rd, wr;            /* free-running indices */
+    int log;
+    FILE *dump;                 /* A6K_AUDIO_DUMP=FILE: raw s16 16 kHz output */
+};
+
+static uint32_t reg(CXDAudioState *s, hwaddr off)
+{
+    return s->regs[off / 4];
+}
+
+static void sn_set_status(CXDAudioState *s)
+{
+    s->regs[SN_STAT / 4] = (s->regs[SN_STAT / 4] & ~3u) | (s->playing ? 1 : 0);
+    s->regs[SN_PEND / 4] = (s->regs[SN_PEND / 4] & ~7u) | (s->queued ? 1 : 0);
+    s->regs[SN_POS / 4] = s->cur;
+}
+
+static void sn_stop(CXDAudioState *s)
+{
+    s->playing = false;
+    s->queued = false;
+    s->blk_pos = SN_PER_BLOCK;
+    sn_set_status(s);
+}
+
+/* Fetch and expand the block at s->cur; false at the end of the sound. */
+static bool sn_next_block(CXDAudioState *s)
+{
+    uint32_t base = reg(s, SN_BASE), size = reg(s, SN_SIZE);
+    uint8_t b[SN_BLOCK];
+
+    if (s->cur >= s->end || s->cur + SN_BLOCK > s->end) {
+        if (!s->queued) {
+            return false;
+        }
+        s->queued = false;
+        s->cur = s->q_start;
+        s->end = s->q_end;
+        if (s->cur >= s->end) {
+            return false;
+        }
+    }
+    if (size && s->cur >= base + size) {
+        s->cur = base + (s->cur - base) % size;     /* ring wrap */
+    }
+    if (address_space_read(&address_space_memory, s->cur,
+                           MEMTXATTRS_UNSPECIFIED, b, sizeof(b)) != MEMTX_OK) {
+        qemu_log_mask(LOG_GUEST_ERROR, "cxd90014-audio: sysnd read at 0x%08x\n",
+                      s->cur);
+        return false;
+    }
+    int e = b[0] & 0x0F;
+    if (e > 8) {
+        e = 8;
+    }
+    for (int i = 0; i < SN_PER_BLOCK; i++) {
+        s->blk[i] = (int16_t)((int8_t)b[1 + i] * (1 << e));
+    }
+    s->blk_pos = 0;
+    s->cur += SN_BLOCK;
+    return true;
+}
+
+static void fifo_push(CXDAudioState *s, int16_t v)
+{
+    if (s->dump) {
+        fwrite(&v, 2, 1, s->dump);
+    }
+    if (s->wr - s->rd >= FIFO_MAX) {
+        s->rd++;                /* host sound is behind: drop the oldest */
+    }
+    s->fifo[s->wr++ % FIFO_LEN] = v;
+}
+
+static int sn_gain_q8(CXDAudioState *s)
+{
+    /*
+     * +0x3904 bits 14:12 = 7 - volume.  av-cam keeps a volume per sound
+     * kind and sends 7 for the beeps and 0 for the speaker shutter sounds
+     * (the a6000 has a mechanical shutter, so those stay silent).  The
+     * step size is not known; 3 dB per step, volume 0 = off.
+     */
+    static const int q8[8] = { 256, 181, 128, 91, 64, 45, 32, 0 };
+    if (reg(s, SN_MUTE) & 1) {
+        return 0;
+    }
+    return q8[(reg(s, SN_GAIN) >> 12) & 7];
+}
+
+static void sn_tick(void *opaque)
+{
+    CXDAudioState *s = opaque;
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    int64_t n;
+
+    s->frac += (now - s->last_ns) * SN_RATE;
+    s->last_ns = now;
+    n = s->frac / NANOSECONDS_PER_SECOND;
+    s->frac %= NANOSECONDS_PER_SECOND;
+    if (n > SN_RATE / 10) {
+        n = SN_RATE / 10;       /* guest was stopped: do not catch up */
+    }
+
+    int g = sn_gain_q8(s);
+    for (; n > 0; n--) {
+        int16_t v = 0;
+        if (s->playing) {
+            if (s->blk_pos >= SN_PER_BLOCK && !sn_next_block(s)) {
+                if (s->log) {
+                    fprintf(stderr, "a6k-audio: %8" PRId64 " ms sysnd done at 0x%08x\n",
+                            qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL), s->cur);
+                }
+                sn_stop(s);
+                s->tail = 20;
+            } else {
+                v = (int16_t)((s->blk[s->blk_pos++] * g) >> 8);
+            }
+        }
+        if (s->playing || s->tail) {
+            fifo_push(s, v);
+        }
+    }
+    sn_set_status(s);
+
+    /* after a sound, feed 100 ms of silence so the host buffer drains */
+    if (!s->playing && s->tail > 0) {
+        s->tail--;
+    }
+    if (s->playing || s->tail > 0) {
+        timer_mod(s->timer, now + TICK_NS);
+    } else if (s->voice) {
+        AUD_set_active_out(s->voice, 0);
+    }
+}
+
+static void sn_out_cb(void *opaque, int avail)
+{
+    CXDAudioState *s = opaque;
+
+    while (avail >= 2 && s->rd != s->wr) {
+        unsigned i = s->rd % FIFO_LEN;
+        unsigned run = MIN(s->wr - s->rd, FIFO_LEN - i);
+        run = MIN(run, (unsigned)avail / 2);
+        size_t done = AUD_write(s->voice, &s->fifo[i], run * 2);
+        if (!done) {
+            break;
+        }
+        s->rd += done / 2;
+        avail -= done;
+    }
+}
+
+static void sn_command(CXDAudioState *s)
+{
+    uint8_t cmd = reg(s, SN_CMD) & 0xFF;
+
+    if (s->log) {
+        fprintf(stderr, "a6k-audio: %8" PRId64 " ms sysnd cmd 0x%02x ring "
+                "0x%08x+0x%x play 0x%08x..0x%08x gain %d%s (%s%s)\n",
+                qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL), cmd, reg(s, SN_BASE),
+                reg(s, SN_SIZE), reg(s, SN_START), reg(s, SN_END),
+                (reg(s, SN_GAIN) >> 12) & 7, reg(s, SN_MUTE) & 1 ? " muted" : "",
+                s->playing ? "playing" : "idle", s->queued ? ", queued" : "");
+    }
+    switch (cmd) {
+    case 0xF1:                          /* play, or queue behind */
+        if (s->playing) {
+            s->queued = true;
+            s->q_start = reg(s, SN_START);
+            s->q_end = reg(s, SN_END);
+        } else {
+            s->playing = true;
+            s->cur = reg(s, SN_START);
+            s->end = reg(s, SN_END);
+            s->blk_pos = SN_PER_BLOCK;
+        }
+        break;
+    case 0xD5:                          /* finish at the new end */
+        s->end = reg(s, SN_END);
+        s->queued = false;
+        break;
+    case 0xFF:                          /* stop now */
+    case 0xBF:
+        sn_stop(s);
+        break;
+    default:
+        qemu_log_mask(LOG_UNIMP, "cxd90014-audio: sysnd command 0x%02x\n", cmd);
+        return;
+    }
+    sn_set_status(s);
+    if (s->playing) {
+        if (s->voice) {
+            AUD_set_active_out(s->voice, 1);
+        }
+        if (!timer_pending(s->timer)) {
+            s->last_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+            s->frac = 0;
+            timer_mod(s->timer, s->last_ns + TICK_NS);
+        }
+    }
+}
+
+static uint64_t aip_read(void *opaque, hwaddr off, unsigned size)
+{
+    CXDAudioState *s = opaque;
+    uint32_t v = s->regs[(off & (AIP_SIZE - 1)) / 4];
+
+    if (s->log > 1 && off >= SN_BASE && off <= SN_CTRL && off != SN_POS) {
+        fprintf(stderr, "a6k-audio: %8" PRId64 " ms rd +0x%04x = 0x%x\n",
+                qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL), (unsigned)off, v);
+    }
+    if (size < 4) {
+        v >>= (off & 3) * 8;
+    }
+    return v;
+}
+
+static void aip_write(void *opaque, hwaddr off, uint64_t val, unsigned size)
+{
+    CXDAudioState *s = opaque;
+    hwaddr w = (off & (AIP_SIZE - 1)) & ~3;
+
+    if (size < 4) {
+        uint32_t sh = (off & 3) * 8, m = ((1ULL << (size * 8)) - 1) << sh;
+        val = (s->regs[w / 4] & ~m) | (((uint32_t)val << sh) & m);
+    }
+    switch (w) {
+    case SN_POS:
+    case SN_STAT:
+    case SN_PEND:
+        return;                         /* status, read-only */
+    case SN_CTRL:
+        /*
+         * bit 0 starts the command in +0x1C30, bit 16 latches the status;
+         * both clear themselves (av-cam sets each with a read-modify-write,
+         * so a sticky bit 0 would repeat the last command at every status
+         * poll).
+         */
+        s->regs[w / 4] = val & ~0x10001u;
+        if ((val & 1) && (reg(s, SN_EN) & 1)) {
+            sn_command(s);
+        }
+        return;
+    }
+    s->regs[w / 4] = val;
+}
+
+static const MemoryRegionOps aip_ops = {
+    .read = aip_read,
+    .write = aip_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = { .min_access_size = 1, .max_access_size = 4 },
+};
+
+static void aip_realize(DeviceState *dev, Error **errp)
+{
+    CXDAudioState *s = CXD90014_AUDIO(dev);
+    struct audsettings as = {
+        .freq = SN_RATE, .nchannels = 1, .fmt = AUDIO_FORMAT_S16,
+        .endianness = AUDIO_HOST_ENDIANNESS,
+    };
+
+    s->log = getenv("A6K_AUDIO_LOG") ? atoi(getenv("A6K_AUDIO_LOG")) : 0;
+    if (getenv("A6K_AUDIO_DUMP")) {
+        s->dump = fopen(getenv("A6K_AUDIO_DUMP"), "wb");
+        if (s->dump) {
+            setvbuf(s->dump, NULL, _IONBF, 0);
+        }
+    }
+    s->timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, sn_tick, s);
+    if (!AUD_register_card("cxd90014-audio", &s->card, errp)) {
+        return;
+    }
+    s->voice = AUD_open_out(&s->card, NULL, "a6k.sysnd", s, sn_out_cb, &as);
+    if (!s->voice) {
+        error_setg(errp, "cxd90014-audio: cannot open the audio output");
+        AUD_remove_card(&s->card);
+    }
+}
+
+static void aip_reset(DeviceState *dev)
+{
+    CXDAudioState *s = CXD90014_AUDIO(dev);
+
+    timer_del(s->timer);
+    memset(s->regs, 0, sizeof(s->regs));
+    s->cur = s->end = 0;
+    s->tail = 0;
+    s->rd = s->wr = 0;
+    sn_stop(s);
+    if (s->voice) {
+        AUD_set_active_out(s->voice, 0);
+    }
+}
+
+static void aip_init(Object *obj)
+{
+    CXDAudioState *s = CXD90014_AUDIO(obj);
+
+    memory_region_init_io(&s->mr, obj, &aip_ops, s, "cxd90014-audio", AIP_SIZE);
+    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->mr);
+}
+
+static const Property aip_props[] = {
+    DEFINE_AUDIO_PROPERTIES(CXDAudioState, card),
+};
+
+static void aip_class_init(ObjectClass *oc, const void *data)
+{
+    DeviceClass *dc = DEVICE_CLASS(oc);
+
+    dc->realize = aip_realize;
+    device_class_set_legacy_reset(dc, aip_reset);
+    device_class_set_props(dc, aip_props);
+    dc->desc = "CXD90014 AudioIp (system sound)";
+}
+
+static const TypeInfo aip_info = {
+    .name = TYPE_CXD90014_AUDIO,
+    .parent = TYPE_SYS_BUS_DEVICE,
+    .instance_size = sizeof(CXDAudioState),
+    .instance_init = aip_init,
+    .class_init = aip_class_init,
+};
+
+static void aip_register(void)
+{
+    type_register_static(&aip_info);
+}
+
+type_init(aip_register)

@@ -320,6 +320,10 @@ final class Camera: ObservableObject {
     @Published var gpuThreads = UserDefaults.standard.object(forKey: "gpuThreads") as? Int ?? 4 {
         didSet { UserDefaults.standard.set(gpuThreads, forKey: "gpuThreads") }
     }
+    /// Camera speaker through the Mac's sound output (QEMU -audiodev coreaudio, else none); applies on the next start.
+    @Published var speaker = UserDefaults.standard.object(forKey: "speaker") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(speaker, forKey: "speaker") }
+    }
     @Published private(set) var cardURL = UserDefaults.standard.string(forKey: "sdImage").map {
         URL(fileURLWithPath: $0)
     }
@@ -399,6 +403,7 @@ final class Camera: ObservableObject {
         let mode = mode
         let rate = lcdRate
         let threads = gpuThreads
+        let sound = speaker
         let card = cardURL
         let selectedBoot = bootMode
         let serial = serialConsole
@@ -443,13 +448,15 @@ final class Camera: ObservableObject {
                 if fresh { machine += ",rtc-lost=on" }
                 if serial { machine += ",console=ttyAM1" }
                 if lens { machine += ",lens=ekit" }
+                machine += ",audiodev=snd0"
                 let uart = self.temp.appendingPathComponent("uart.log").path
                 let trace = self.temp.appendingPathComponent("nand.log").path
                 var arguments = ["-M", machine, "-name", "a6k,debug-threads=on", "-m", "1G", "-kernel", file("vmlinux.bin"),
                                  "-L", file("bios"), "-display", "none", "-monitor", "none", "-nic", "none",
                                  "-serial", "null", "-serial", "null",
                                  "-serial", serial ? "unix:\(self.shellSocket.path),server=on,wait=off" : "file:\(uart)",
-                                 "-D", trace, "-gdb", "unix:\(self.debuggerSocket.path),server=on,wait=off"]
+                                 "-D", trace, "-gdb", "unix:\(self.debuggerSocket.path),server=on,wait=off",
+                                 "-audiodev", sound ? "coreaudio,id=snd0" : "none,id=snd0"]
                 if let card {
                     let path = card.path.replacingOccurrences(of: ",", with: ",,")
                     arguments += ["-drive", "if=sd,format=raw,file=\(path)"]
@@ -1063,6 +1070,11 @@ struct CameraSettings: View {
                 Text("Host threads that draw large GPU jobs such as Android app screens. Applies the next time the camera starts.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Section("Sound") {
+                Toggle("Camera speaker", isOn: $camera.speaker)
+                Text("Plays the camera's own beeps (focus lock, self-timer, menu warnings) through the Mac's sound output. Turn on Setup › Audio signals on the camera. Applies the next time the camera starts.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section("Guest shell") {
                 Toggle("Root shell on UART 2", isOn: $camera.serialConsole)
                 Text("Starts the camera with console=ttyAM1, which gives the firmware's own root shell to the console's Shell tab. Off uses the stock kernel command line. Applies the next time the camera starts.")
@@ -1523,7 +1535,8 @@ extension Camera {
         process.executableURL = engine.appendingPathComponent("qemu-system-arm")
         let escape = { (url: URL) in url.path.replacingOccurrences(of: ",", with: ",,") }
         process.arguments = [
-            "-M", "sony-a6000,debug-console=on,nand=\(escape(destination)),provision=\(escape(source))",
+            "-M", "sony-a6000,debug-console=on,nand=\(escape(destination)),provision=\(escape(source)),audiodev=snd0",
+            "-audiodev", "none,id=snd0",
             "-m", "1G", "-kernel", engine.appendingPathComponent("vmlinux.bin").path,
             "-initrd", engine.appendingPathComponent("prov.cpio").path, "-L", engine.appendingPathComponent("bios").path,
             "-display", "none", "-monitor", "none", "-nic", "none", "-serial", "null", "-serial", "null", "-serial", "file:\(console.path)"
