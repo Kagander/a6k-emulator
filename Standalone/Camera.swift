@@ -241,7 +241,37 @@ final class Camera: ObservableObject {
     private var hasBootFrame = false
     private var nextFaultSample = DispatchTime.now()
     @Published var bootMode = BootMode.normal
-    @Published var serialConsole = false
+    /// Root shell on UART2 (kernel console=ttyAM1); applies on the next start.
+    @Published var serialConsole = UserDefaults.standard.object(forKey: "guestShell") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(serialConsole, forKey: "guestShell") }
+    }
+    /// Presses the (unconnected) flash pop-up button every 30 s so the firmware's idle power save never starts.
+    @Published var keepAwake = UserDefaults.standard.bool(forKey: "keepAwake") {
+        didSet {
+            UserDefaults.standard.set(keepAwake, forKey: "keepAwake")
+            let on = keepAwake
+            queue.async { self.holdAwake = on; self.nextAwakePress = .now() + .seconds(5) }
+        }
+    }
+    private var holdAwake = UserDefaults.standard.bool(forKey: "keepAwake")
+    private var nextAwakePress = DispatchTime.now() + .seconds(20)
+    let shell = GuestShell()
+    let apps = AppManager()
+    /// The app's one camera, for events that arrive outside the view tree (files opened with the app).
+    static weak var current: Camera?
+    @Published var checkpoints: [Checkpoint] = []
+    @Published var sequenceRunning: String?
+    @Published var mmioTrace = false {
+        didSet { let on = mmioTrace; queue.async { self.applyTrace(on) } }
+    }
+    /// TCP port of the GDB stub while it is offered on TCP instead of the private socket.
+    @Published var gdbTCPPort: Int?
+    @Published private(set) var gdbSocketPath = ""
+    private var gdbGeneration = 0
+    private var telemetryClients: Set<String> = []
+    private var gpuCounters: [String: UInt64] = [:]
+    private var lastAndroidKey: UInt64 = 0
+    private var sequenceToken = UUID()
     @Published var frame: NSImage?
     @Published var status = "Starting"
     @Published var ready = false
@@ -332,13 +362,23 @@ final class Camera: ObservableObject {
     private var snapshots: URL { folder.appendingPathComponent("Snapshots", isDirectory: true) }
     private var engine: URL { resources.appendingPathComponent("Engine", isDirectory: true) }
     private var workingNAND: URL { folder.appendingPathComponent("camera.nand") }
-    private var debuggerSocket: URL { temp.appendingPathComponent("guest.sock") }
+    private var debuggerSocket: URL {
+        temp.appendingPathComponent(gdbGeneration == 0 ? "guest.sock" : "guest\(gdbGeneration).sock")
+    }
+    private var shellSocket: URL { temp.appendingPathComponent("shell.sock") }
+    var checkpointFolder: URL { folder.appendingPathComponent("Checkpoints", isDirectory: true) }
     var started = false
 
     init() {
         signal(SIGPIPE, SIG_IGN)
-        folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent(AppInfo.dataFolder, isDirectory: true)
+        defer { Camera.current = self }
+        // A6K_DATA_DIR keeps a development build away from the user's camera.
+        if let override = ProcessInfo.processInfo.environment["A6K_DATA_DIR"], !override.isEmpty {
+            folder = URL(fileURLWithPath: override, isDirectory: true)
+        } else {
+            folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent(AppInfo.dataFolder, isDirectory: true)
+        }
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { [weak self] _ in
             self?.queue.sync { self?.stop() }
         }
@@ -354,6 +394,8 @@ final class Camera: ObservableObject {
         status = recovering ? "Recovering display" : "Starting"
         ready = false
         frame = nil
+        gdbTCPPort = nil
+        let traceEvents = mmioTrace
         let mode = mode
         let rate = lcdRate
         let threads = gpuThreads
@@ -370,6 +412,7 @@ final class Camera: ObservableObject {
         inspector.bootFault = nil
         queue.async { [self] in
             self.stop()
+            self.gdbGeneration = 0
             self.pendingNavigation = UUID()
             self.shutdownRequested = false
             self.activeBootMode = selectedBoot
@@ -404,7 +447,8 @@ final class Camera: ObservableObject {
                 let trace = self.temp.appendingPathComponent("nand.log").path
                 var arguments = ["-M", machine, "-name", "a6k,debug-threads=on", "-m", "1G", "-kernel", file("vmlinux.bin"),
                                  "-L", file("bios"), "-display", "none", "-monitor", "none", "-nic", "none",
-                                 "-serial", "null", "-serial", "null", "-serial", "file:\(uart)",
+                                 "-serial", "null", "-serial", "null",
+                                 "-serial", serial ? "unix:\(self.shellSocket.path),server=on,wait=off" : "file:\(uart)",
                                  "-D", trace, "-gdb", "unix:\(self.debuggerSocket.path),server=on,wait=off"]
                 if let card {
                     let path = card.path.replacingOccurrences(of: ",", with: ",,")
@@ -416,10 +460,14 @@ final class Camera: ObservableObject {
                 }
                 self.qmp = try QMP(binary: assets.appendingPathComponent("qemu-system-arm"), arguments: arguments, log: handle,
                                    environment: ["A6K_GPU_THREADS": String(threads)])
+                // The shell client reads all the time, so the UART never backs up into the guest.
+                if serial { self.shell.connect(to: self.shellSocket.path) }
                 self.canRetryDisplay = !recovering
                 if selectedBoot == .normal { self.waitForDisplay(recovering ? "Recovering display" : "Booting") }
                 if self.inspectorActive { self.toggleNANDTrace(true) }
-                DispatchQueue.main.async { self.ready = true; self.starting = false }
+                if traceEvents { self.applyTrace(true) }
+                let gdbPath = self.debuggerSocket.path
+                DispatchQueue.main.async { self.ready = true; self.starting = false; self.gdbSocketPath = gdbPath }
                 let timer = DispatchSource.makeTimerSource(queue: self.queue)
                 timer.setEventHandler { [weak self] in self?.refresh() }
                 self.timer = timer
@@ -484,6 +532,9 @@ final class Camera: ObservableObject {
     private func stop() {
         timer?.cancel()
         timer = nil
+        shell.disconnect()
+        gpuCounters.removeAll()
+        lastAndroidKey = 0
         if let qmp, qmp.process.isRunning {
             do { try qmp.send("quit") }
             catch { if qmp.process.isRunning { qmp.process.terminate() } }
@@ -565,6 +616,7 @@ final class Camera: ObservableObject {
                 lastFrame = nil
                 if lastStatus != "Off" {
                     lastStatus = "Off"
+                    shell.abortJobs("The camera went into power save.")
                     DispatchQueue.main.async {
                         guard !self.starting else { return }
                         self.powerOn = false
@@ -580,6 +632,16 @@ final class Camera: ObservableObject {
                 try qmp.send("cont")
             }
             let now = DispatchTime.now()
+            if holdAwake, state == "running", activeBootMode == .normal, hasBootFrame, now >= nextAwakePress {
+                nextAwakePress = now + .seconds(30)
+                _ = try? qmp.send("input-send-event", ["events": [
+                    ["type": "key", "data": ["down": true, "key": ["type": "qcode", "data": "h"]]]]])
+                queue.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+                    guard let self, self.qmp === qmp else { return }
+                    _ = try? qmp.send("input-send-event", ["events": [
+                        ["type": "key", "data": ["down": false, "key": ["type": "qcode", "data": "h"]]]]])
+                }
+            }
             // On a static screen keep sampling at 4 Hz. Input and any changed
             // frame immediately restore the user-selected refresh rate.
             if displayDeadline == nil, displayFailure == nil, state == "running",
@@ -819,6 +881,24 @@ final class Camera: ObservableObject {
         setMode(modes[offset].0)
     }
 
+    /// Power lever off, wait for the firmware to finish, then stop the engine. Call on the emulation queue.
+    private func gracefulStop() {
+        shutdownRequested = true
+        displayDeadline = nil
+        if let session = qmp,
+           let vm = try? session.send("query-status") as? [String: Any],
+           vm["status"] as? String == "running" {
+            try? key("o", down: true)
+            try? key("o", down: false)
+            let limit = DispatchTime.now() + .seconds(5)
+            while session.process.isRunning, DispatchTime.now() < limit {
+                if (try? session.send("query-status") as? [String: Any])?["status"] as? String == "suspended" { break }
+                Thread.sleep(forTimeInterval: 0.12)
+            }
+        }
+        stop()
+    }
+
     func wakeOrToggle() {
         setPower(!powerOn)
     }
@@ -836,20 +916,7 @@ final class Camera: ObservableObject {
         frame = nil
         resetFocus()
         queue.async {
-            self.shutdownRequested = true
-            self.displayDeadline = nil
-            if let session = self.qmp,
-               let vm = try? session.send("query-status") as? [String: Any],
-               vm["status"] as? String == "running" {
-                try? self.key("o", down: true)
-                try? self.key("o", down: false)
-                let limit = DispatchTime.now() + .seconds(5)
-                while session.process.isRunning, DispatchTime.now() < limit {
-                    if (try? session.send("query-status") as? [String: Any])?["status"] as? String == "suspended" { break }
-                    Thread.sleep(forTimeInterval: 0.12)
-                }
-            }
-            self.stop()
+            self.gracefulStop()
             DispatchQueue.main.async {
                 guard !self.powerOn else { return }
                 self.ready = false
@@ -858,87 +925,6 @@ final class Camera: ObservableObject {
         }
     }
 
-}
-
-struct ConsoleView: View {
-    @ObservedObject var camera: Camera
-    @Environment(\.openWindow) private var openWindow
-    var body: some View {
-        VStack(spacing: 0) {
-            // Equal-width side columns keep the view picker centred whatever the status says.
-            HStack(spacing: 16) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(AppInfo.name).font(.system(size: 24, weight: .semibold))
-                    Text(camera.controlNotice ?? "Camera firmware 3.21")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(camera.controlNotice == nil ? Color.secondary : Color.orange)
-                        .lineLimit(1).truncationMode(.middle)
-                }.frame(maxWidth: .infinity, alignment: .leading)
-                Picker("Camera view", selection: $camera.angle) {
-                    ForEach(CameraAngle.allCases, id: \.self) { angle in
-                        Text(angle.rawValue).tag(angle)
-                    }
-                }.pickerStyle(.segmented).labelsHidden().frame(width: 204)
-                    .help("Camera view · ⌘1 ⌘2 ⌘3")
-                HStack(spacing: 6) {
-                    Circle().fill(camera.status == "Running" ? Color.green : (camera.status == "Off" ? Color.gray : Color.orange)).frame(width: 7, height: 7)
-                    Text(camera.idleSleep ? "Power save · press Menu, Playback or Shutter" : camera.status)
-                        .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2).multilineTextAlignment(.trailing)
-                }.frame(maxWidth: .infinity, alignment: .trailing)
-            }.padding(.horizontal, 28).padding(.top, 22).padding(.bottom, 6)
-            CameraBody(camera: camera)
-                .padding(.horizontal, 23)
-            HStack(spacing: 10) {
-                Button { camera.wakeOrToggle() } label: {
-                    Label("Power", systemImage: "power")
-                        .foregroundStyle(camera.powerOn ? Color.orange : Color.primary)
-                }
-                    .accessibilityValue(camera.powerOn ? "On" : "Off")
-                    .help("Power · O")
-                    .disabled(camera.starting || camera.inspector.importing)
-                FocusPill(camera: camera)
-                Button { camera.tap("spc", duration: 0.6) } label: { Label("Shutter", systemImage: "camera.shutter.button") }
-                    .disabled(!camera.ready || (!camera.powerOn && !camera.idleSleep)).help("Shutter · Space")
-                    .overlay(alignment: .top) {
-                        if camera.shortcutsVisible {
-                            Text("Space").font(.system(size: 10, weight: .semibold, design: .monospaced))
-                                .padding(.horizontal, 6).padding(.vertical, 3)
-                                .background(.regularMaterial, in: Capsule()).offset(y: -20)
-                                .allowsHitTesting(false).accessibilityHidden(true)
-                        }
-                    }
-                Button { camera.viewfinderOnly.toggle() } label: {
-                    Text("EVF").foregroundStyle(camera.viewfinderOnly ? Color.orange : Color.primary)
-                }
-                    .accessibilityValue(camera.viewfinderOnly ? "On" : "Off")
-                    .help("Viewfinder-only display · V")
-                Button { camera.saveScreenshot() } label: { Label("Screenshot", systemImage: "camera.viewfinder") }
-                    .disabled(!camera.powerOn || camera.frame == nil)
-                    .help("Save the LCD to Pictures · ⌘S")
-                Spacer()
-                Button { openWindow(id: "hardware-inspector") } label: { Label("Inspector", systemImage: "cpu") }
-                    .help("Hardware inspector · ⌥⌘I")
-                SettingsLink { Label("Settings", systemImage: "gearshape") }
-                    .help("Settings · ⌘,")
-                Button { camera.start() } label: { Label("Restart", systemImage: "arrow.clockwise") }
-                    .disabled(camera.starting)
-                    .help("Restart the camera · ⌘R")
-                Button { camera.shortcutsVisible.toggle() } label: { Image(systemName: "keyboard") }
-                    .tint(camera.shortcutsVisible ? .orange : nil)
-                    .accessibilityLabel("Show keycaps")
-                    .accessibilityValue(camera.shortcutsVisible ? "Shown" : "Hidden")
-                    .help("Show keyboard keys on the camera · ? or ⌘/")
-            }.buttonStyle(.bordered).controlSize(.large)
-                .padding(.horizontal, 28).padding(.bottom, 22)
-        }.background(Color(red: 0.068, green: 0.079, blue: 0.095))
-            .preferredColorScheme(.dark)
-            .frame(minWidth: 820, minHeight: 540)
-            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { notification in
-                if (notification.object as? NSWindow)?.title == AppInfo.name {
-                    camera.releaseTransientControls()
-                }
-            }
-    }
 }
 
 /// Every keyboard shortcut of the camera window, for the reference window and Settings.
@@ -965,7 +951,8 @@ struct ShortcutList: View {
             ("⌘S", "Save an LCD screenshot"),
             ("⇧⌘C", "Copy the LCD image"),
             ("⌘R", "Restart the camera"),
-            ("⌥⌘I", "Hardware inspector"),
+            ("⌥⌘T  ⌥⌘I  ⌘`", "Tools dock, inspector dock, console"),
+            ("⇧⌘S", "Save a checkpoint"),
             ("?  or  ⌘/", "Show keys on the camera"),
             ("⌘,", "Settings"),
         ]),
@@ -1076,6 +1063,11 @@ struct CameraSettings: View {
                 Text("Host threads that draw large GPU jobs such as Android app screens. Applies the next time the camera starts.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Section("Guest shell") {
+                Toggle("Root shell on UART 2", isOn: $camera.serialConsole)
+                Text("Starts the camera with console=ttyAM1, which gives the firmware's own root shell to the console's Shell tab. Off uses the stock kernel command line. Applies the next time the camera starts.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section("Data") {
                 LabeledContent("Folder") {
                     Text(camera.folder.path).lineLimit(1).truncationMode(.head)
@@ -1085,7 +1077,7 @@ struct CameraSettings: View {
                     Spacer()
                     Button("Restart Camera") { camera.start() }.disabled(camera.starting)
                 }
-                Text("The folder holds the working NAND, its snapshots, virtual SD cards and the engine log. The hardware inspector can reset the NAND or import a dump.")
+                Text("The folder holds the working NAND, its snapshots, virtual SD cards and the engine log. The NAND tab of the tools dock can reset the NAND or import a dump.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }.formStyle(.grouped)
@@ -1095,6 +1087,9 @@ struct CameraSettings: View {
 struct EmulatorCommands: Commands {
     @ObservedObject var camera: Camera
     @Environment(\.openWindow) private var openWindow
+    @AppStorage("dock.tools") private var showTools = true
+    @AppStorage("dock.inspector") private var showInspector = true
+    @AppStorage("dock.console") private var showConsole = true
 
     var body: some Commands {
         CommandGroup(after: .appInfo) {
@@ -1115,13 +1110,19 @@ struct EmulatorCommands: Commands {
                 .keyboardShortcut("c", modifiers: [.command, .shift])
                 .disabled(!camera.powerOn || camera.frame == nil)
             Divider()
-            Button("Hardware Inspector") { openWindow(id: "hardware-inspector") }
-                .keyboardShortcut("i", modifiers: [.command, .option])
+            Button("Save Checkpoint") { camera.saveCheckpoint(named: Checkpoint.defaultName()) }
+                .keyboardShortcut("s", modifiers: [.command, .shift])
+                .disabled(camera.starting || camera.inspector.importing)
+            Button("NAND Studio") { openWindow(id: "nand-studio") }
         }
         CommandGroup(before: .toolbar) {
             Button("Rear View") { camera.angle = .rear }.keyboardShortcut("1")
             Button("Top View") { camera.angle = .top }.keyboardShortcut("2")
             Button("LCD View") { camera.angle = .lcd }.keyboardShortcut("3")
+            Divider()
+            Toggle("Tools Dock", isOn: $showTools).keyboardShortcut("t", modifiers: [.command, .option])
+            Toggle("Inspector Dock", isOn: $showInspector).keyboardShortcut("i", modifiers: [.command, .option])
+            Toggle("Console", isOn: $showConsole).keyboardShortcut("`", modifiers: [.command])
             Divider()
             Toggle("Viewfinder Only", isOn: $camera.viewfinderOnly)
             Toggle("Show Keys on Camera", isOn: $camera.shortcutsVisible)
@@ -1134,8 +1135,18 @@ struct EmulatorCommands: Commands {
     }
 }
 
+/// An .apk opened with the app (Dock drop, Open With, `open -a`) is installed into the guest.
+final class EmulatorDelegate: NSObject, NSApplicationDelegate {
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let camera = Camera.current,
+              let apk = urls.first(where: { $0.pathExtension.lowercased() == "apk" }) else { return }
+        camera.apps.install(apk, camera.shell)
+    }
+}
+
 @main
 struct A6KEmulator: App {
+    @NSApplicationDelegateAdaptor(EmulatorDelegate.self) private var delegate
     @StateObject private var camera: Camera
 
     init() {
@@ -1145,13 +1156,15 @@ struct A6KEmulator: App {
 
     var body: some Scene {
         Window(AppInfo.name, id: "camera") {
-            ConsoleView(camera: camera).onAppear {
+            WorkbenchView(camera: camera).onAppear {
                 guard !camera.started else { return }
                 camera.started = true
                 camera.start()
                 NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { event in
                     guard event.window?.title == AppInfo.name,
                           event.window?.isKeyWindow == true else { return event }
+                    // Typing in the shell, the monitor or a text field is not camera input.
+                    if event.window?.firstResponder is NSTextView { return event }
                     let modifiers = event.modifierFlags.intersection([.command, .control, .option])
                     let character = event.charactersIgnoringModifiers?.lowercased() ?? ""
                     let questionMark = modifiers.isEmpty &&
@@ -1191,9 +1204,9 @@ struct A6KEmulator: App {
                     return nil
                 }
             }
-        }.defaultSize(width: 1100, height: 820)
+        }.defaultSize(width: 1500, height: 940)
         .commands { EmulatorCommands(camera: camera) }
-        Window("Hardware Inspector", id: "hardware-inspector") {
+        Window("NAND Studio", id: "nand-studio") {
             InspectorWindow(camera: camera, inspector: camera.inspector)
         }.defaultSize(width: 790, height: 650)
         Window("Keyboard Shortcuts", id: "shortcuts") {
@@ -1206,7 +1219,17 @@ struct A6KEmulator: App {
 }
 
 extension Camera {
-    func setInspectorActive(_ active: Bool) {
+    /// Telemetry runs while any panel that shows it is on screen.
+    func setTelemetry(_ client: String, active: Bool) {
+        queue.async {
+            if active { self.telemetryClients.insert(client) } else { self.telemetryClients.remove(client) }
+            let any = !self.telemetryClients.isEmpty
+            guard any != self.inspectorActive else { return }
+            DispatchQueue.main.async { self.setInspectorActive(any) }
+        }
+    }
+
+    private func setInspectorActive(_ active: Bool) {
         queue.async {
             self.inspectorActive = active
             self.toggleNANDTrace(active)
@@ -1258,6 +1281,7 @@ extension Camera {
                 if state == "suspended" { try qmp.send("system_wakeup") }
                 else { try qmp.send("system_reset") }
                 if state == "paused" || state == "debug" { try qmp.send("cont") }
+                self.lastAndroidKey = 0
                 if self.activeBootMode == .normal {
                     self.canRetryDisplay = true
                     self.lastFrame = nil
@@ -1295,9 +1319,14 @@ extension Camera {
         readings.state = activeBootMode == .updater && state == "running" ? "Updater Mode" : state
         let seconds = Double(now.uptimeNanoseconds - lastSampleTime.uptimeNanoseconds) / 1e9
         readings.lcdFPS = seconds > 0 ? Double(renderedFrames) / seconds : 0
+        readings.gpu = sampleGPU(qmp, seconds: seconds)
         lastSampleTime = now
         renderedFrames = 0
+        var events: [String: Int] = [:]
         for line in tail(temp.appendingPathComponent("nand.log")) {
+            if let name = line.range(of: #"\b(cxd|dmp|a6k)_[a-z0-9_]+"#, options: .regularExpression) {
+                events[String(line[name]), default: 0] += 1
+            }
             guard let event = line.range(of: "cxd_nand_op ") else { continue }
             let detail = String(line[event.upperBound...])
             if detail.hasPrefix("read ") { readings.nandReads += 1 }
@@ -1315,6 +1344,9 @@ extension Camera {
         var lines = tail(folder.appendingPathComponent("Emulator.log")).map { InspectorLine(source: "Engine", message: $0) }
         lines += tail(temp.appendingPathComponent("uart.log")).map { InspectorLine(source: "UART", message: $0) }
         lines += memoryLog(qmp, source: "Kernel", address: 0x834e0000, size: 0x20000)
+        lines += androidLog(qmp)
+        readings.mmio = events.map { MMIOReading(name: $0.key, rate: seconds > 0 ? Double($0.value) / seconds : 0) }
+            .sorted { $0.rate > $1.rate }
         let dfe = memoryLog(qmp, source: "DFE", address: 0x0102d000, size: 0x1000)
         lines += dfe
         inspectBoot(lines, qmp)
@@ -1649,5 +1681,329 @@ extension Camera {
             self.stop()
             self.logInspector("Engine", "Virtual power cut. No guest shutdown was sent.")
         }
+    }
+}
+
+struct Checkpoint: Identifiable {
+    let id: String
+    let name: String
+    let date: Date
+    let card: String?
+
+    static func defaultName() -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        return "Checkpoint " + formatter.string(from: Date())
+    }
+}
+
+enum TestStep {
+    case tap(String), wheel(Int), dial(Int), mode(Int), wait(Double)
+}
+
+struct TestSequence: Identifiable, Hashable {
+    let name: String
+    let steps: [TestStep]
+    var id: String { name }
+    static func == (a: Self, b: Self) -> Bool { a.name == b.name }
+    func hash(into hasher: inout Hasher) { hasher.combine(name) }
+
+    static let all: [TestSequence] = [
+        .init(name: "Button sweep", steps: [
+            .tap("m"), .tap("right"), .tap("right"), .tap("down"), .tap("left"), .tap("m"), .wait(1),
+            .tap("f"), .tap("right"), .tap("down"), .tap("f"), .wait(1),
+            .tap("up"), .tap("up"), .tap("up"), .wait(1),
+            .tap("right"), .tap("down"), .tap("ret"), .wait(1),
+            .tap("left"), .tap("down"), .tap("ret"), .wait(1),
+            .tap("a"), .tap("c"), .tap("ret"), .tap("backspace"), .tap("ret")]),
+        .init(name: "Wheel and dial sweep", steps: [
+            .mode(4), .wait(1.5), .wheel(1), .wheel(1), .wheel(1), .wheel(-1), .wheel(-1), .wheel(-1),
+            .dial(1), .dial(1), .dial(1), .dial(-1), .dial(-1), .dial(-1), .mode(3)]),
+        .init(name: "Mode dial tour", steps: [
+            .mode(1), .wait(2), .mode(2), .wait(2), .mode(3), .wait(2), .mode(5), .wait(2), .mode(4), .wait(2),
+            .mode(6), .wait(2), .mode(7), .wait(2), .mode(11), .wait(2), .mode(3)]),
+        .init(name: "Playback tour", steps: [
+            .tap("p"), .wait(3), .tap("right"), .wait(1), .tap("right"), .wait(1), .tap("left"), .wait(1),
+            .tap("up"), .wait(1), .tap("up"), .wait(1), .tap("s")]),
+        .init(name: "Shoot three frames", steps: [
+            .tap("spc"), .wait(5), .tap("spc"), .wait(5), .tap("spc"), .wait(5)]),
+    ]
+}
+
+// Developer workbench back end: GPU counters, Android log, monitor, debugger, checkpoints, card injection.
+extension Camera {
+    private func sampleGPU(_ qmp: QMP, seconds: Double) -> GPUReading? {
+        var now: [String: UInt64] = [:]
+        for name in ["stat-busy-ns", "stat-draws", "stat-pixels", "stat-p3d-lists", "stat-psc-fills", "stat-ppf-jobs"] {
+            guard let value = (try? qmp.send("qom-get", ["path": "/machine/gpu", "property": name])) as? NSNumber else {
+                return nil      // an engine without the counters
+            }
+            now[name] = value.uint64Value
+        }
+        let before = gpuCounters
+        gpuCounters = now
+        guard seconds > 0, !before.isEmpty else { return GPUReading() }
+        func rate(_ name: String) -> Double {
+            guard let new = now[name], let old = before[name], new >= old else { return 0 }
+            return Double(new - old) / seconds
+        }
+        return GPUReading(busy: min(1, rate("stat-busy-ns") / 1e9), draws: rate("stat-draws"),
+                          megapixels: rate("stat-pixels") / 1e6, lists: rate("stat-p3d-lists"),
+                          fills: rate("stat-psc-fills") + rate("stat-ppf-jobs"))
+    }
+
+    /// New entries of Android's main log ring (struct logger_entry, then priority, tag and text).
+    private func androidLog(_ qmp: QMP) -> [InspectorLine] {
+        guard let bytes = readMemory(qmp, address: 0x8345ffc0, size: 0x60040),
+              memoryLogBytes["Android"] != bytes else { return [] }
+        memoryLogBytes["Android"] = bytes
+        var found: [(UInt64, InspectorLine)] = []
+        bytes.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+            let p = raw.bindMemory(to: UInt8.self)
+            let count = p.count
+            func u16(_ o: Int) -> Int { Int(p[o]) | Int(p[o + 1]) << 8 }
+            func u32(_ o: Int) -> UInt64 { UInt64(p[o]) | UInt64(p[o + 1]) << 8 | UInt64(p[o + 2]) << 16 | UInt64(p[o + 3]) << 24 }
+            var o = 0
+            while o + 24 < count {
+                let length = u16(o)
+                guard length >= 4, length <= 4076, o + 20 + length <= count,
+                      u32(o + 4) < 100_000, u32(o + 8) < 100_000, u32(o + 16) < 1_000_000_000,
+                      (2...7).contains(p[o + 20]) else { o += 1; continue }
+                let body = o + 21, end = o + 20 + length
+                var tagEnd = body
+                while tagEnd < end, p[tagEnd] != 0 { tagEnd += 1 }
+                guard tagEnd > body, tagEnd < end, tagEnd - body <= 64,
+                      (body..<tagEnd).allSatisfy({ (32...126).contains(p[$0]) }) else { o += 1; continue }
+                var textEnd = tagEnd + 1
+                while textEnd < end, p[textEnd] != 0 { textEnd += 1 }
+                let key = u32(o + 12) * 1_000_000_000 + u32(o + 16)
+                if key > lastAndroidKey {
+                    let tag = String(decoding: UnsafeBufferPointer(rebasing: p[body..<tagEnd]), as: UTF8.self)
+                    let text = String(decoding: UnsafeBufferPointer(rebasing: p[(tagEnd + 1)..<textEnd]), as: UTF8.self)
+                    let letter = Array("??VDIWEF")[Int(p[o + 20])]
+                    let severity = letter == "E" || letter == "F" ? "Errors" : (letter == "W" ? "Warnings" : "Info")
+                    let stamp = String(format: "%6llu.%03llu", u32(o + 12), u32(o + 16) / 1_000_000)
+                    for line in text.split(whereSeparator: \.isNewline) {
+                        found.append((key, InspectorLine(source: "Android", message: "\(stamp) \(letter)/\(tag)(\(u32(o + 4))): \(line)",
+                                                         severity: severity)))
+                    }
+                }
+                o = end
+            }
+        }
+        found.sort { $0.0 < $1.0 }
+        if let last = found.last { lastAndroidKey = last.0 }
+        return found.suffix(800).map(\.1)
+    }
+
+    private func applyTrace(_ on: Bool) {
+        guard let qmp else { return }
+        for pattern in ["cxd_*", "dmp_*", "a6k_*"] {
+            _ = try? qmp.send("trace-event-set-state", ["name": pattern, "enable": on])
+        }
+        if !on, inspectorActive { _ = try? qmp.send("trace-event-set-state", ["name": "cxd_nand_op", "enable": true]) }
+    }
+
+    /// One QEMU monitor command. A line starting with { is sent as QMP, anything else as HMP.
+    func monitor(_ line: String, reply: @escaping (String) -> Void) {
+        queue.async {
+            var text: String
+            if let qmp = self.qmp {
+                do {
+                    if line.hasPrefix("{") {
+                        guard let object = try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                              let command = object["execute"] as? String else {
+                            throw EmulatorError(message: "A QMP command looks like {\"execute\": \"query-status\"}.")
+                        }
+                        let result = try qmp.send(command, object["arguments"] as? [String: Any] ?? [:]) ?? NSNull()
+                        let data = try JSONSerialization.data(withJSONObject: ["return": result],
+                                                              options: [.prettyPrinted, .sortedKeys])
+                        text = String(decoding: data, as: UTF8.self)
+                    } else {
+                        text = try qmp.send("human-monitor-command", ["command-line": line]) as? String ?? ""
+                    }
+                } catch { text = error.localizedDescription }
+            } else { text = "The engine is not running." }
+            text = text.replacingOccurrences(of: "\r", with: "")
+            DispatchQueue.main.async { reply(text) }
+        }
+    }
+
+    /// Offer the GDB stub on a local TCP port, or (nil) back on the app's private socket.
+    func setGDB(tcpPort: Int?) {
+        queue.async {
+            guard let qmp = self.qmp else { return }
+            let previous = self.gdbGeneration
+            let device: String
+            if let tcpPort { device = "tcp:127.0.0.1:\(tcpPort)" }
+            else {
+                self.gdbGeneration += 1
+                device = "unix:\(self.debuggerSocket.path),server=on,wait=off"
+            }
+            // The stub's chardev keeps its name: close the old one first or QEMU refuses the new one.
+            _ = try? qmp.send("human-monitor-command", ["command-line": "gdbserver none"])
+            let answer = (try? qmp.send("human-monitor-command", ["command-line": "gdbserver \(device)"]) as? String) ?? "no answer"
+            let failed = answer.localizedCaseInsensitiveContains("could not") || answer == "no answer"
+            if failed { self.gdbGeneration = previous }
+            self.logInspector("Engine", failed ? "GDB stub: \(answer.trimmingCharacters(in: .whitespacesAndNewlines))"
+                                               : "GDB stub now on \(tcpPort.map { "127.0.0.1:\($0)" } ?? "the private socket")")
+            let path = self.debuggerSocket.path
+            DispatchQueue.main.async {
+                guard !failed else { return }
+                self.gdbTCPPort = tcpPort
+                self.gdbSocketPath = path
+            }
+        }
+    }
+
+    // MARK: Checkpoints (NAND and card contents; the engine has no machine-state snapshots)
+
+    func reloadCheckpoints() {
+        let fm = FileManager.default
+        let folders = (try? fm.contentsOfDirectory(at: checkpointFolder, includingPropertiesForKeys: nil)) ?? []
+        checkpoints = folders.compactMap { url -> Checkpoint? in
+            guard fm.fileExists(atPath: url.appendingPathComponent("camera.nand").path),
+                  let data = try? Data(contentsOf: url.appendingPathComponent("info.plist")),
+                  let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+            else { return nil }
+            return Checkpoint(id: url.lastPathComponent, name: info["name"] as? String ?? url.lastPathComponent,
+                              date: info["date"] as? Date ?? .distantPast, card: info["card"] as? String)
+        }.sorted { $0.date > $1.date }
+    }
+
+    /// Copy the NAND and the card while the guest is paused. Call on the emulation queue.
+    private func writeCheckpoint(named name: String, id: String, card: URL?) throws {
+        let fm = FileManager.default
+        let staging = checkpointFolder.appendingPathComponent(".staging-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: staging, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        do {
+            var paused = false
+            if let qmp, (try? qmp.send("query-status") as? [String: Any])?["status"] as? String == "running" {
+                try qmp.send("stop")
+                paused = true
+            }
+            defer { if paused { _ = try? qmp?.send("cont") } }
+            // The engine maps the NAND file; read it through the cache instead of cloning its on-disk blocks.
+            try FirmwareWorkspace.copyBytes(workingNAND, to: staging.appendingPathComponent("camera.nand"))
+            var info: [String: Any] = ["name": name, "date": Date()]
+            if let card, fm.fileExists(atPath: card.path) {
+                try FirmwareWorkspace.clone(card, to: staging.appendingPathComponent("card.img"))
+                info["card"] = card.lastPathComponent
+            }
+            try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+                .write(to: staging.appendingPathComponent("info.plist"))
+        } catch {
+            try? fm.removeItem(at: staging)
+            throw error
+        }
+        let target = checkpointFolder.appendingPathComponent(id, isDirectory: true)
+        try? fm.removeItem(at: target)
+        try fm.moveItem(at: staging, to: target)
+    }
+
+    func saveCheckpoint(named name: String) {
+        guard !starting, !inspector.importing else { return }
+        let card = cardURL
+        inspector.importing = true
+        inspector.imageStatus = "Saving checkpoint…"
+        queue.async {
+            let message: String
+            do {
+                try self.writeCheckpoint(named: name, id: UUID().uuidString, card: card)
+                message = "Saved “\(name)”."
+            } catch { message = "Checkpoint failed: \(error.localizedDescription)" }
+            DispatchQueue.main.async {
+                self.inspector.importing = false
+                self.inspector.imageStatus = message
+                self.controlNotice = message
+                self.reloadCheckpoints()
+            }
+        }
+    }
+
+    func restoreCheckpoint(_ checkpoint: Checkpoint) {
+        let confirm = NSAlert()
+        confirm.messageText = "Restore “\(checkpoint.name)”?"
+        confirm.informativeText = "The camera restarts with the NAND" + (checkpoint.card == nil ? "" : " and card") +
+            " from this checkpoint. The current state is kept as “Before last restore”."
+        confirm.addButton(withTitle: "Restore")
+        confirm.addButton(withTitle: "Cancel")
+        guard confirm.runModal() == .alertFirstButtonReturn else { return }
+        let card = cardURL
+        runImageTask("Restoring checkpoint") {
+            let fm = FileManager.default
+            let source = self.checkpointFolder.appendingPathComponent(checkpoint.id, isDirectory: true)
+            if checkpoint.id != "before-restore" {
+                try self.writeCheckpoint(named: "Before last restore", id: "before-restore", card: card)
+            }
+            self.gracefulStop()
+            try self.installWorkingCopy(from: source.appendingPathComponent("camera.nand"), retainPrevious: false)
+            let savedCard = source.appendingPathComponent("card.img")
+            if let card, checkpoint.card == card.lastPathComponent, fm.fileExists(atPath: savedCard.path) {
+                let staged = card.deletingLastPathComponent().appendingPathComponent(".card-\(UUID().uuidString).partial")
+                try FirmwareWorkspace.clone(savedCard, to: staged)
+                guard rename(staged.path, card.path) == 0 else {
+                    try? fm.removeItem(at: staged)
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+            }
+            DispatchQueue.main.async { self.reloadCheckpoints() }
+            return "Restored “\(checkpoint.name)”."
+        }
+    }
+
+    func deleteCheckpoint(_ checkpoint: Checkpoint) {
+        try? FileManager.default.removeItem(at: checkpointFolder.appendingPathComponent(checkpoint.id, isDirectory: true))
+        reloadCheckpoints()
+    }
+
+    /// Copy host files onto the card: power the camera off, mount the image, copy, unmount, start again.
+    func injectFiles(_ files: [URL], into directory: String) {
+        guard let card = cardURL, !files.isEmpty else { return }
+        runImageTask("Copying to the card") {
+            self.gracefulStop()
+            let mounted = try SDCardVolume.attach(card)
+            defer { SDCardVolume.detach(mounted.device) }
+            let fm = FileManager.default
+            let target = mounted.mountPoint.appendingPathComponent(directory, isDirectory: true)
+            try fm.createDirectory(at: target, withIntermediateDirectories: true)
+            for file in files {
+                let destination = target.appendingPathComponent(file.lastPathComponent)
+                if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
+                try fm.copyItem(at: file, to: destination)
+            }
+            return "Copied \(files.count) item\(files.count == 1 ? "" : "s") to the card."
+        }
+    }
+
+    // MARK: Scripted input
+
+    func run(_ sequence: TestSequence) {
+        guard powerOn, ready else { return }
+        let token = UUID()
+        sequenceToken = token
+        sequenceRunning = sequence.name
+        func step(_ index: Int) {
+            guard sequenceToken == token else { return }
+            guard index < sequence.steps.count, powerOn, ready else {
+                sequenceRunning = nil
+                return
+            }
+            var delay = 1.5      // long enough for the firmware to draw a menu page
+            switch sequence.steps[index] {
+            case .tap(let code): tap(code, duration: code == "spc" ? 0.6 : 0.3)
+            case .wheel(let ticks): turnWheel(ticks); delay = 0.5
+            case .dial(let ticks): turnWheel(ticks, top: true); delay = 0.5
+            case .mode(let value): setMode(value)
+            case .wait(let seconds): delay = seconds
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { step(index + 1) }
+        }
+        step(0)
+    }
+
+    func stopSequence() {
+        sequenceToken = UUID()
+        sequenceRunning = nil
     }
 }

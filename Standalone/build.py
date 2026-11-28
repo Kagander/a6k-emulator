@@ -3,6 +3,7 @@
 from pathlib import Path
 import base64
 import json
+import os
 import plistlib
 import runpy
 import shutil
@@ -13,7 +14,10 @@ SOURCE = Path(__file__).resolve().parent
 WORKSPACE = SOURCE.parent
 REPO = WORKSPACE / "a6000-qemu"
 QEMU = REPO / "qemu"
-APP = WORKSPACE / "A6K Emulator.app"
+# A6K_APP builds a second bundle (for example a development copy next to a running app);
+# give it its own A6K_BUNDLE_ID so it keeps separate settings.
+APP = Path(os.environ.get("A6K_APP", WORKSPACE / "A6K Emulator.app")).resolve()
+BUNDLE_ID = os.environ.get("A6K_BUNDLE_ID", "local.a6k.emulator")
 CONTENTS = APP / "Contents"
 RESOURCES = CONTENTS / "Resources"
 ENGINE = RESOURCES / "Engine"
@@ -117,10 +121,13 @@ def main():
     shutil.copy2(REPO / "LICENSE", RESOURCES / "Emulator License.txt")
     with (CONTENTS / "Info.plist").open("wb") as plist:
         plistlib.dump({
-            "CFBundleExecutable": EXECUTABLE.name, "CFBundleIdentifier": "local.a6k.emulator",
-            "CFBundleName": "A6K Emulator", "CFBundlePackageType": "APPL",
+            "CFBundleExecutable": EXECUTABLE.name, "CFBundleIdentifier": BUNDLE_ID,
+            "CFBundleName": APP.stem, "CFBundlePackageType": "APPL",
             "CFBundleVersion": "1", "CFBundleShortVersionString": "1.0", "LSMinimumSystemVersion": "27.2",
             "NSHighResolutionCapable": True,
+            # An .apk opened with the app is installed into the guest.
+            "CFBundleDocumentTypes": [{"CFBundleTypeName": "Android package", "CFBundleTypeExtensions": ["apk"],
+                                       "CFBundleTypeRole": "Viewer", "LSHandlerRank": "Alternate"}],
         }, plist)
     run("codesign", "--force", "--sign", "-", APP)
     run("codesign", "--verify", "--deep", "--strict", APP)

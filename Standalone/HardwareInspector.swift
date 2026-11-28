@@ -7,7 +7,23 @@ struct CPUReading: Identifiable {
     let utilization: Double?
 }
 
+struct GPUReading {
+    var busy = 0.0          // share of host time the GPU worker spent in jobs
+    var draws = 0.0         // per second
+    var megapixels = 0.0    // shaded, per second
+    var lists = 0.0         // P3D command lists per second
+    var fills = 0.0         // PSC fills and PPF jobs per second
+}
+
+struct MMIOReading: Identifiable {
+    let name: String
+    let rate: Double
+    var id: String { name }
+}
+
 struct InspectorSample {
+    var gpu: GPUReading?
+    var mmio: [MMIOReading] = []
     var cores: [CPUReading] = []
     var hostCPU: Double?
     var residentBytes: UInt64 = 0
@@ -24,8 +40,10 @@ struct InspectorLine: Identifiable {
     let id = UUID()
     let source: String
     let message: String
+    var severity: String? = nil
 
     var level: String {
+        if let severity { return severity }
         let line = message.lowercased()
         if ["error", "fail", "panic", "fatal"].contains(where: line.contains) { return "Errors" }
         if ["warn", "timeout"].contains(where: line.contains) { return "Warnings" }
@@ -97,7 +115,7 @@ final class InspectorModel: ObservableObject {
     func append(_ incoming: [InspectorLine]) {
         guard !incoming.isEmpty else { return }
         lines.append(contentsOf: incoming)
-        if lines.count > 1200 { lines.removeFirst(lines.count - 1200) }
+        if lines.count > 6000 { lines.removeFirst(lines.count - 5000) }
     }
 
     func export() {
@@ -164,8 +182,6 @@ struct InspectorWindow: View {
 
     var body: some View {
         TabView {
-            system.tabItem { Label("System", systemImage: "cpu") }
-            console.tabItem { Label("Console", systemImage: "text.alignleft") }
             storage.tabItem { Label("NAND & SD", systemImage: "internaldrive") }
             backup.tabItem { Label("NVRAM", systemImage: "memorychip") }
             firmware.tabItem { Label("Firmware", systemImage: "shippingbox") }
@@ -174,73 +190,8 @@ struct InspectorWindow: View {
         }
         .padding(16)
         .frame(minWidth: 720, minHeight: 510)
-        .onAppear { camera.setInspectorActive(true) }
-        .onDisappear { camera.setInspectorActive(false) }
-    }
-
-    private var system: some View {
-        let state = inspector.sample.state
-        let paused = state == "paused" || state == "debug"
-        return Form {
-            Section("Execution") {
-                LabeledContent("State", value: inspector.sample.state)
-                HStack {
-                    Button("Pause") { camera.setPaused(true) }.disabled(!camera.ready || state != "running" && state != "Updater Mode")
-                    Button("Resume") { camera.setPaused(false) }.disabled(!camera.ready || !paused)
-                    Button("Step CPU 0") { camera.stepCPU() }.disabled(!camera.ready || !paused)
-                    Button("Soft Reset") { camera.softReset() }.disabled(!camera.ready)
-                }
-            }
-            Section("Cortex-A5 vCPU threads") {
-                ForEach(inspector.sample.cores) { core in
-                    if let load = core.utilization {
-                        ProgressView(value: min(load, 100), total: 100) {
-                            Text("CPU \(core.id)")
-                        } currentValueLabel: { Text(load, format: .number.precision(.fractionLength(1))) + Text("% host core") }
-                    } else {
-                        LabeledContent("CPU \(core.id)", value: "Thread sample unavailable")
-                    }
-                }
-                Text("Meters show host time used by QEMU vCPU threads. Guest clock and instruction rate are unavailable.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Section("Mac & display") {
-                LabeledContent("QEMU process CPU", value: inspector.sample.hostCPU.map { String(format: "%.1f%%", $0) } ?? "Sampling")
-                LabeledContent("Resident memory", value: ByteCountFormatter.string(fromByteCount: Int64(inspector.sample.residentBytes), countStyle: .memory))
-                LabeledContent("LCD", value: inspector.sample.lcd)
-                LabeledContent("LCD update rate", value: String(format: "%.1f fps (changed frames)", inspector.sample.lcdFPS))
-            }
-        }.formStyle(.grouped)
-    }
-
-    private var console: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                TextField("Search console", text: $inspector.search)
-                Picker("Source", selection: $inspector.source) {
-                    ForEach(["All", "Engine", "UART", "Kernel", "DFE", "Input"], id: \.self) { Text($0) }
-                }
-                Picker("Level", selection: $inspector.level) {
-                    ForEach(["All", "Errors", "Warnings", "Info"], id: \.self) { Text($0) }
-                }
-                Button("Clear") { inspector.lines.removeAll() }
-                Button("Export…") { inspector.export() }
-            }
-            Text(inspector.dfeStatus).font(.caption).foregroundStyle(.secondary)
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 4) {
-                        ForEach(inspector.filteredLines) { line in
-                            Text("[\(line.source)] \(line.message)").id(line.id)
-                        }
-                    }.frame(maxWidth: .infinity, alignment: .leading).padding(12)
-                }
-                .onChange(of: inspector.lines.last?.id) { _, _ in
-                    if inspector.search.isEmpty, let id = inspector.filteredLines.last?.id { proxy.scrollTo(id, anchor: .bottom) }
-                }
-            }.font(.system(.caption, design: .monospaced)).textSelection(.enabled)
-                .background(.quaternary.opacity(0.3), in: .rect(cornerRadius: 8))
-        }.padding(12)
+        .onAppear { camera.setTelemetry("nand-studio", active: true) }
+        .onDisappear { camera.setTelemetry("nand-studio", active: false) }
     }
 
     private var storage: some View {

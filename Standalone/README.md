@@ -22,7 +22,7 @@ From the workspace, run `python3 Standalone/build.py`. It packages the locally p
 
 - **General:** the virtual SD card (**Insert 4 GB Card** creates a sparse FAT32 image, **Choose Image…** attaches a raw image, **Eject** removes it; each restarts the camera) and the live-view input photo. On first use of a card the camera may ask to create its image database: choose **Enter** and wait for **Complete**.
 - **Display:** LCD refresh rate (4, 8 or 15 fps of host display work; the camera runs at the same speed), LCD scaling (smooth or sharp pixels), screenshots.
-- **Engine:** GPU threads (host threads for large GPU draws, applied on the next start) and the data folder.
+- **Engine:** GPU threads (host threads for large GPU draws, applied on the next start), the root shell on UART 2 and the data folder.
 - **Controls:** the keyboard reference.
 
 ## Camera artwork
@@ -33,15 +33,46 @@ From the workspace, run `python3 Standalone/build.py`. It packages the locally p
 
 This is an independent research project. It is not affiliated with, endorsed by or sponsored by the camera's manufacturer. Product and company names that appear in technical notes identify the hardware being emulated and belong to their owners.
 
-## Local Hardware Inspector
+## Developer workbench
 
-Open **Inspector** from the camera toolbar. The separate window includes:
+The camera render sits in the middle of the window and never changes size because of a panel: three docks around it open and close on their own (**View** menu, or the toolbar buttons).
 
-- **System** shows CPU time used by each QEMU vCPU thread, total host process CPU and memory, and changed LCD frames per second. Pause, single-step CPU 0, resume, and soft reset operate on the virtual machine. The single-step connection uses a private Unix socket.
-- **Console** combines QEMU messages, the emulated kernel log ring, optional guest UART 2 output, input events, and a read-only DFE memory probe. Search and filters apply before exporting to a local file. The bundled guest did not expose readable text at the supplied DFE address.
-- **NAND & SD** shows observed physical NAND operations and SD block counters. NAND tracing runs while the inspector is open. The imported logical partition map is listed separately because the camera's MUMIN translation layer remaps physical NAND addresses.
+**Toolbar.** Power, Restart (cold start of the engine), **Boot** (warm reset or wake-up without restarting the engine; cold boot into the shooting screen, Menu, Playback or the firmware updater), **Checkpoint**, the Rear / Top / LCD switch, the engine state and the GDB endpoint.
+
+**Console strip** (⌘`), along the bottom:
+
+- **Shell** is the firmware's own root shell (`ash` on UART 2). The app starts the camera with `console=ttyAM1` and connects to the UART's socket; a reader thread takes every byte at once, so the UART never backs up into the guest, whether or not the tab is open. Click the terminal to type; click the camera to give the keys back to the camera. The stock shell has no controlling terminal, so Ctrl-C does nothing until you press **Job Control** (it runs `exec busybox getty -n -l /bin/ash 115200 ttyAM1`). **Settings → Engine → Root shell on UART 2** turns the shell off and returns to the stock kernel command line.
+- **Logcat** shows Android's main log, read from the log ring in guest memory once a second. It needs no shell and no adb (the engine has no network, so there is no adb).
+- **Kernel** is the kernel log ring, **Engine** the QEMU messages and input events. Level filter, text filter and export apply to these three tabs.
+- **Monitor** sends a line to QEMU: HMP by default (`info registers`, `x/16x 0x80021000`), QMP when the line is JSON (`{"execute": "query-status"}`).
+
+**Inspector dock** (⌥⌘I), on the right:
+
+- **Execution:** state, boot milestone, pause, resume, single step of CPU 0, warm reset.
+- **CPU:** host time of the four vCPU threads, engine CPU and memory. Guest instruction rate is not measured.
+- **GPU:** share of time the GPU worker was busy, draw calls, shaded pixels, command lists and fills per second, from the `stat-*` counters of `/machine/gpu`. An engine without the counters shows `N/A`.
+- **Power and clocks:** power state, boot mode, mode dial, LCD. The engine has no clock-tree or battery model, so both read `N/A`, and the battery slider is disabled.
+- **MMIO activity:** **Trace device registers** turns on the engine's `cxd_*`, `dmp_*` and `a6k_*` trace events and lists the busiest ones per second. Tracing slows the guest and grows the trace log, so it is off by default.
+- **Debugger:** the GDB command for the private socket, or a local TCP port when **TCP port** is on (single step then belongs to your debugger). Freeze on panic or segfault.
+- **Hardware:** kit lens (applies at the next start), eye at the viewfinder, power cut, and **Keep awake**: it presses the flash pop-up button every 30 s, which changes nothing on screen but holds off the camera's power save (1 minute by default), so shell sessions and long tests are not cut short.
+- **Test sequences:** scripted button, wheel, dial, mode-dial, Playback and shutter runs.
+
+**Tools dock** (⌥⌘T), on the left:
+
+- **Apps:** drop an `.apk` (or **Choose APK…**, or open the file with the app: Dock icon, *Open With*, `open -a`) to install it: the file is uploaded through the shell into the guest's RAM disk and installed with the firmware's `pm`. The list comes from `pm list packages`; each package can be launched (launcher intent through `monkey`; the app then runs in Android, but the LCD stays with the camera until the app is opened from MENU → Application), stopped (its processes are killed; this firmware's `am` has no force-stop) or uninstalled. Android answers about 30 s after the shooting screen appears.
+- **Card:** insert, choose or eject the card image, browse its FAT volume (a read-only snapshot; refresh after the camera wrote), export a file, and **Add Files…** or drop files to copy them in. Copying powers the camera off, mounts the image with `hdiutil`, copies and starts the camera again.
+- **NAND:** import or reset the working NAND, apply partition images, push a file into the guest's RAM disk (`/android/a6k`, executable, gone at power-off), and open **NAND Studio** (the partition file browser, NVRAM and firmware tools described below).
+- **Checkpoints:** named copies of the NAND and the card (⇧⌘S saves one). Saving pauses the guest for the copy; restoring restarts the camera and keeps the state it replaces as *Before last restore*. These are storage checkpoints: the engine's devices have no migration state, so a running machine cannot be saved and restored yet.
+
+For a development copy that leaves your camera alone, build with `A6K_APP=/path/Dev.app A6K_BUNDLE_ID=local.a6k.emulator.dev python3 Standalone/build.py` and start it with `A6K_DATA_DIR=/path/data`. `A6K_SHELL_LOG=FILE` records every byte the shell receives.
+
+## NAND Studio
+
+**NAND Studio** (Camera menu, or the NAND tab) is a separate window:
+
+- **NAND & SD** shows observed physical NAND operations and SD block counters. The imported logical partition map is listed separately because the camera's MUMIN translation layer remaps physical NAND addresses.
 - **NVRAM** samples the Backup.bin RAM copy and shows before/after bytes for changed fixed-size property IDs. It leaves guest memory untouched.
-- **Firmware** can boot the normal OS or the genuine updater partition from NAND. The optional UART 2 setting takes effect on the next boot.
+- **Firmware** can boot the normal OS or the genuine updater partition from NAND.
 
 ### Private NAND workflows
 
@@ -49,7 +80,7 @@ Import a 483 MiB logical camera dump or a 513 MiB provisioned QEMU NAND. The imp
 
 **Reset Virtual NAND to Clean Snapshot** replaces the working NAND with a copy of the clean snapshot. The prior working image stays under **Snapshots** in the emulator data folder. APFS clones share unchanged blocks, with a regular local copy as fallback.
 
-The inspector does not expose guest instruction rate, a separate Android logcat feed, logical per-partition I/O counters, or simulated DFE sensor responses.
+The workbench does not expose guest instruction rate, logical per-partition I/O counters, or simulated DFE sensor responses.
 
 ### Local Git checkpoints
 
@@ -57,15 +88,15 @@ The repository tracks the app, the engine (`a6000-qemu/`, including the QEMU sou
 
 ### Firmware studio
 
-Open **Inspector → Filesystem**. Use the **Files**, **BK4**, **Safety**, and **Shell** sections without leaving the inspector.
+Open **NAND Studio → Filesystem**. Use the **Files**, **BK4**, **Safety**, and **Shell** sections without leaving the window.
 
 - **Files** opens a complete logical NAND read-only. The tested full dump measures 483 MiB. VFAT (including FAT12), ext2, cramfs, TPZL containers, and WBI1 sections can be browsed. Preview up to 4 KiB or export an individual file locally.
 - For writable firmware partitions, drop a same-named file into its directory or select **Replace**. This replaces existing entries within their allocation. Ext2 and cramfs replacements must keep their original byte size, and recompressed cramfs blocks must fit their existing slots. The editor stages firmware changes separately. **Validate & Apply to Emulator** verifies and provisions a new working NAND, then restarts QEMU. Each changed partition gets a size and CRC32 entry in the staged firmware-format manifest. WBI sections are read-only.
 - **BK4** shows properties, flags, region, protection ID, modified values, and per-property revert. Writable entries accept exact-length hex updates and recalculate the byte-sum. Protected dumps or properties remain read-only. Use **Apply Virtual BK4** for an allowed settings-only update. Settings changes block hardware export.
 - **Safety** shows protected-region and image checks, boot milestones, and detected faults. The virtual kit lens takes effect on restart. **Simulate Power Cut** terminates QEMU without a guest shutdown after confirmation. The inspector can freeze on a detected kernel panic, segfault, or a repeated display watchdog timeout.
-- **Shell** accepts local snapshot commands such as `BKRD`, `BKWR`, `pull`, and `push`. It is a local inspector console. QEMU remains offline and the app does not forward ADB or Telnet.
+- **Shell** accepts local snapshot commands such as `BKRD`, `BKWR`, `pull`, and `push`. It is a local console for the opened dump, not the camera's shell (that is the workbench's Shell tab).
 
-The linter checks the partition allowlist, CRC32/size entries, TPZL block bounds, and the WBI structure. It does not certify the camera's own hardware updater checks. **Export Verified Firmware (.dat)** stays disabled. The app does not simulate battery-level checks or collect a separate live logcat stream.
+The linter checks the partition allowlist, CRC32/size entries, TPZL block bounds, and the WBI structure. It does not certify the camera's own hardware updater checks. **Export Verified Firmware (.dat)** stays disabled. The app does not simulate battery-level checks.
 
 ## Live-view photo input
 

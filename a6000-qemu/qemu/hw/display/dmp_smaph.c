@@ -93,6 +93,9 @@ struct SmaphState {
     DmpShaderProg *prog;        /* shared code / opdesc / uniform memory */
     uint32_t code_idx, opd_idx, unif_idx;
     uint64_t ndraw, npix;
+    /* read-only QOM statistics (stat-*) for the host UI */
+    uint64_t stat_jobs[3];      /* PSC fills, PPF, P3D lists finished */
+    uint64_t stat_busy_ns;      /* host time the worker spent in jobs */
 };
 
 /*
@@ -1643,7 +1646,11 @@ static void *smaph_worker(void *opaque)
         SmaphJob *j = g_queue_pop_head(s->jobs);
         s->busy = true;
         qemu_mutex_unlock(&s->lock);
+        int64_t t0 = qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
         smaph_run_job(s, j);
+        qatomic_set(&s->stat_busy_ns, s->stat_busy_ns +
+                    (qemu_clock_get_ns(QEMU_CLOCK_REALTIME) - t0));
+        qatomic_set(&s->stat_jobs[j->kind], s->stat_jobs[j->kind] + 1);
         qatomic_or(&s->done_bits, j->done);
         qemu_bh_schedule(s->done_bh);
         g_free(j);
@@ -1746,6 +1753,18 @@ static void smaph_init(Object *obj)
     s->prog = g_new0(DmpShaderProg, 1);
     sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->mr);
     sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq);
+    object_property_add_uint64_ptr(obj, "stat-psc-fills", &s->stat_jobs[0],
+                                   OBJ_PROP_FLAG_READ);
+    object_property_add_uint64_ptr(obj, "stat-ppf-jobs", &s->stat_jobs[1],
+                                   OBJ_PROP_FLAG_READ);
+    object_property_add_uint64_ptr(obj, "stat-p3d-lists", &s->stat_jobs[2],
+                                   OBJ_PROP_FLAG_READ);
+    object_property_add_uint64_ptr(obj, "stat-draws", &s->ndraw,
+                                   OBJ_PROP_FLAG_READ);
+    object_property_add_uint64_ptr(obj, "stat-pixels", &s->npix,
+                                   OBJ_PROP_FLAG_READ);
+    object_property_add_uint64_ptr(obj, "stat-busy-ns", &s->stat_busy_ns,
+                                   OBJ_PROP_FLAG_READ);
 }
 
 static void smaph_realize(DeviceState *dev, Error **errp)

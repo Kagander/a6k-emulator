@@ -446,3 +446,79 @@ private struct CramVolume {
         return result
     }
 }
+
+/// Read-only view of the FAT volume inside a raw card image. The engine may be writing the image, so a
+/// listing is a snapshot and can fail while the guest updates a directory.
+struct SDCardVolume {
+    let entries: [NANDItem]
+    private let image: Data
+    private let volume: Data
+
+    init(image url: URL) throws {
+        image = try Data(contentsOf: url, options: .alwaysMapped)
+        guard image.has(510, 2), image.word(at: 510, bytes: 2) == 0xaa55 else { throw NANDFormat.invalid }
+        var start = 0
+        if image[0] != 0xeb, image[0] != 0xe9 {     // partition table: use the first entry
+            let sector = Int(image.word(at: 446 + 8))
+            guard sector > 0, image.has(sector * 512, 512) else { throw NANDFormat.invalid }
+            start = sector * 512
+        }
+        let count = image.count - start
+        volume = image.withUnsafeBytes { raw in
+            Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: raw.baseAddress! + start), count: count, deallocator: .none)
+        }
+        entries = try FATVolume(volume).list()
+    }
+
+    func children(of directory: String) -> [NANDItem] {
+        entries.filter { $0.path.hasPrefix(directory + "/") && !$0.path.dropFirst(directory.count + 1).contains("/") }
+            .sorted { ($0.kind == .folder ? 0 : 1, $0.name.lowercased()) < ($1.kind == .folder ? 0 : 1, $1.name.lowercased()) }
+    }
+
+    func read(_ item: NANDItem) throws -> Data {
+        var remaining = item.size
+        var result = Data(capacity: item.size)
+        for range in item.ranges where remaining > 0 {
+            let count = min(range.count, remaining)
+            guard volume.has(range.lowerBound, count) else { throw NANDFormat.invalid }
+            result.append(volume[range.lowerBound..<(range.lowerBound + count)])
+            remaining -= count
+        }
+        guard remaining == 0 else { throw NANDFormat.invalid }
+        return result
+    }
+
+    /// Mount a card image that no engine has open. Returns the whole-disk device and the volume's mount point.
+    static func attach(_ image: URL) throws -> (device: String, mountPoint: URL) {
+        let process = Process()
+        let output = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
+        process.arguments = ["attach", "-imagekey", "diskimage-class=CRawDiskImage", "-nobrowse", "-plist", image.path]
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+        let entities = plist?["system-entities"] as? [[String: Any]] ?? []
+        let device = entities.compactMap { $0["dev-entry"] as? String }.min { $0.count < $1.count }
+        guard process.terminationStatus == 0, let device else {
+            throw EmulatorError(message: "macOS could not open the card image.")
+        }
+        guard let mount = entities.compactMap({ $0["mount-point"] as? String }).first else {
+            detach(device)
+            throw EmulatorError(message: "macOS found no mountable volume on the card.")
+        }
+        return (device, URL(fileURLWithPath: mount, isDirectory: true))
+    }
+
+    static func detach(_ device: String) {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
+        process.arguments = ["detach", device]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try? process.run()
+        process.waitUntilExit()
+    }
+}

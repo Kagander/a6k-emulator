@@ -2755,7 +2755,12 @@ static void a6k_init(MachineState *ms)
     sysbus_create_simple("cxd90014-ddrc", 0xF0104000, NULL);
 
     /* DMP SMAPH-S30 GPU (grm_gles.ko + libObj rm_*), GIC 76 */
-    sysbus_create_simple("dmp-smaph-s30", 0xF1000000, pic[GIC_ID(76)]);
+    /* named child: the host UI reads its stat-* counters at /machine/gpu */
+    dev = qdev_new("dmp-smaph-s30");
+    object_property_add_child(OBJECT(ms), "gpu", OBJECT(dev));
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal);
+    sysbus_mmio_map(SYS_BUS_DEVICE(dev), 0, 0xF1000000);
+    sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0, pic[GIC_ID(76)]);
 
     /* BOSS LDEC LZ77 decoder (memory mode, /dev/ldec), GIC 171 */
     dev = qdev_new("cxd90014-ldec");

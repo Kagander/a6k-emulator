@@ -89,14 +89,14 @@ Click the controls on the rendered body, or use the keyboard. **?** shows each k
 - **Settings → General** chooses the virtual SD card (create a 4 GB card, attach a raw image, eject) and the photo used as the scene.
 - **Settings → Display** sets the LCD refresh rate and scaling. **Settings → Engine** sets the GPU threads and opens the data folder (`~/Library/Application Support/A6K Emulator`).
 - The camera goes into power save after its own *Power Saving Start Time* (1 minute by default; change it in the camera's Setup menu).
-- **Camera apps** install like on the real camera with [Sony-PMCA-RE](https://github.com/ma1co/Sony-PMCA-RE) and the virtual USB cable backend in `a6000-qemu/tools/pmca-socket/`.
-- The **Hardware Inspector** (⌥⌘I) shows CPU and display activity, the camera's kernel log, NAND and SD traffic and the settings store, and has firmware tools. See [`Standalone/README.md`](Standalone/README.md).
+- **Camera apps** install by dropping an `.apk` on the Apps tab, or like on the real camera with [Sony-PMCA-RE](https://github.com/ma1co/Sony-PMCA-RE) and the virtual USB cable backend in `a6000-qemu/tools/pmca-socket/`.
+- The window is a **developer workbench** around the camera: a console strip (root shell, logcat, kernel log, QEMU monitor), an inspector dock (CPU and GPU activity, MMIO tracing, GDB, test sequences) and a tools dock (APK install and app list, SD card browser, NAND tools, checkpoints). See [`Standalone/README.md`](Standalone/README.md).
 
 ## Repository layout
 
 | Path | Contents |
 | --- | --- |
-| `Standalone/*.swift` | The Mac app: camera body, controls, engine session, settings, inspector, NAND and firmware tools |
+| `Standalone/*.swift` | The Mac app: camera body, controls, engine session, settings, developer workbench (shell, logs, inspector, apps, card, checkpoints), NAND and firmware tools |
 | `Standalone/build.py` | Packages the engine, firmware and NAND seed into `A6K Emulator.app` |
 | `Standalone/camera-*.png` | The camera renders used for the clickable body |
 | `a6000-qemu/qemu-overlay/` | The camera machine and its device models (SoC units, sub-microcontroller, GPU, display, storage) |

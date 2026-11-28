@@ -35,6 +35,14 @@ enum FirmwareWorkspace {
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
     }
 
+    /// A plain data copy (never a clone), for files another process has mapped and may hold dirty pages of.
+    static func copyBytes(_ source: URL, to destination: URL) throws {
+        guard copyfile(source.path, destination.path, nil, copyfile_flags_t(COPYFILE_DATA)) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
+    }
+
     static func size(of url: URL) throws -> Int {
         let info = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
         guard info.isRegularFile == true, let size = info.fileSize else {
