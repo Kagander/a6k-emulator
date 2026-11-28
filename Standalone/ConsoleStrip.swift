@@ -82,18 +82,33 @@ struct TerminalView: NSViewRepresentable {
         }
     }
 
+    final class Coordinator {
+        var terminal: TerminalBuffer?
+        var listener: UUID?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
     func makeNSView(context: Context) -> NSScrollView {
         let text = Text()
         let scroll = makeConsoleScroll(text)
         text.send = { [shell] in shell.type($0) }
         let terminal = shell.terminal
         text.render(terminal.completed, terminal.currentLine, terminal.column, true)
-        terminal.onChange = { [weak text] lines, current, column, cleared in text?.render(lines, current, column, cleared) }
+        context.coordinator.terminal = terminal
+        context.coordinator.listener = terminal.addListener { [weak text] lines, current, column, cleared in
+            text?.render(lines, current, column, cleared)
+        }
         DispatchQueue.main.async { [weak text] in text?.scrollToEndOfDocument(nil) }
         return scroll
     }
 
     func updateNSView(_ view: NSScrollView, context: Context) {}
+
+    static func dismantleNSView(_ view: NSScrollView, coordinator: Coordinator) {
+        if let token = coordinator.listener { coordinator.terminal?.removeListener(token) }
+        coordinator.listener = nil
+    }
 }
 
 // MARK: Log text

@@ -65,13 +65,16 @@ final class AppManager: ObservableObject {
         }
     }
 
-    func uninstall(_ package: Package, _ shell: GuestShell) {
-        let confirm = NSAlert()
-        confirm.messageText = "Uninstall \(package.id)?"
-        confirm.informativeText = "The package and its data are removed from the camera's NAND."
-        confirm.addButton(withTitle: "Uninstall").hasDestructiveAction = true
-        confirm.addButton(withTitle: "Cancel")
-        guard confirm.runModal() == .alertFirstButtonReturn else { return }
+    /// Remove a package from the guest. Unless `confirmed`, an alert asks first.
+    func uninstall(_ package: Package, _ shell: GuestShell, confirmed: Bool = false) {
+        if !confirmed {
+            let confirm = NSAlert()
+            confirm.messageText = "Uninstall \(package.id)?"
+            confirm.informativeText = "The package and its data are removed from the camera's NAND."
+            confirm.addButton(withTitle: "Uninstall").hasDestructiveAction = true
+            confirm.addButton(withTitle: "Cancel")
+            guard confirm.runModal() == .alertFirstButtonReturn else { return }
+        }
         android(shell, "Uninstalling \(package.id)", "pm uninstall \(package.id)", until: "Success\\|Failure\\|Error") { output in
             self.status = output.contains("Success") ? "Uninstalled \(package.id)." : "Uninstall failed: \(output.suffix(120))"
             self.refresh(shell)

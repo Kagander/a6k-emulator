@@ -15,7 +15,25 @@ final class TerminalBuffer {
     private enum Mode { case text, escape, control(String), command }
     private var mode = Mode.text
     /// (new complete lines, current line, cursor column, whole screen cleared)
-    var onChange: (([String], String, Int, Bool) -> Void)?
+    typealias Listener = ([String], String, Int, Bool) -> Void
+    /// Views of the buffer (the Shell tab, web clients). Add and remove them on the main thread.
+    private var listeners: [UUID: Listener] = [:]
+
+    /// Call `listener` after every change until removeListener is called with the returned token.
+    @discardableResult
+    func addListener(_ listener: @escaping Listener) -> UUID {
+        let token = UUID()
+        listeners[token] = listener
+        return token
+    }
+
+    func removeListener(_ token: UUID) {
+        listeners.removeValue(forKey: token)
+    }
+
+    private func notify(_ lines: [String], _ current: String, _ column: Int, _ cleared: Bool) {
+        for listener in listeners.values { listener(lines, current, column, cleared) }
+    }
 
     var currentLine: String { String(current) }
 
@@ -32,7 +50,7 @@ final class TerminalBuffer {
         completed.removeAll()
         current.removeAll()
         column = 0
-        onChange?([], "", 0, true)
+        notify([], "", 0, true)
     }
 
     private func flush() {
@@ -70,7 +88,7 @@ final class TerminalBuffer {
         }
         completed.append(contentsOf: lines)
         if completed.count > 6000 { completed.removeFirst(completed.count - 5000) }
-        onChange?(lines, String(current), column, false)
+        notify(lines, String(current), column, false)
     }
 
     private func put(_ character: Character) {

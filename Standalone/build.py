@@ -84,6 +84,14 @@ def main():
         shutil.copy2(SOURCE / name, RESOURCES)
     for obsolete in ("camera.jpg", "camera-rear.jpg", "camera-top.jpg"):
         (RESOURCES / obsolete).unlink(missing_ok=True)
+    # The web interface's page (Standalone/Web, without its protocol notes); stale files are removed.
+    web = RESOURCES / "Web"
+    if web.exists():
+        shutil.rmtree(web)
+    web.mkdir(parents=True)
+    for path in sorted((SOURCE / "Web").iterdir()):
+        if path.is_file() and path.name != "PROTOCOL.md" and not path.name.startswith("."):
+            shutil.copy2(path, web / path.name)
     make_card_template()
     binary = QEMU / "build/qemu-system-arm"
     shutil.copy2(binary, ENGINE)

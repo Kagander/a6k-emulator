@@ -142,6 +142,11 @@ final class Camera: ObservableObject {
         let picker = NSOpenPanel()
         picker.allowedContentTypes = [.image]
         guard picker.runModal() == .OK, let url = picker.url else { return }
+        useInputPhoto(url)
+    }
+
+    /// Make the photo at `url` the live-view input (and the colour source of stills), then restart.
+    func useInputPhoto(_ url: URL) {
         do {
             guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
                   let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
@@ -257,6 +262,8 @@ final class Camera: ObservableObject {
     private var nextAwakePress = DispatchTime.now() + .seconds(20)
     let shell = GuestShell()
     let apps = AppManager()
+    /// The web interface (server and bridge). It runs when Settings › Web, --web or A6K_WEB=1 turns it on.
+    private(set) lazy var web = WebBridge(camera: self)
     /// The app's one camera, for events that arrive outside the view tree (files opened with the app).
     static weak var current: Camera?
     @Published var checkpoints: [Checkpoint] = []
@@ -374,7 +381,7 @@ final class Camera: ObservableObject {
         let selected = UserDefaults.standard.string(forKey: "cleanNAND")
         return selected.map { snapshots.appendingPathComponent($0) } ?? resources.appendingPathComponent("camera.nand")
     }
-    private var logicalSnapshot: URL? {
+    var logicalSnapshot: URL? {
         UserDefaults.standard.string(forKey: "logicalNAND").map { snapshots.appendingPathComponent($0) }
     }
     private var snapshots: URL { folder.appendingPathComponent("Snapshots", isDirectory: true) }
@@ -533,7 +540,15 @@ final class Camera: ObservableObject {
         }
     }
 
-    private func insertCard(_ url: URL) throws {
+    /// Insert a card image from the data folder by file name (the web interface's card list).
+    func insertCard(named name: String) throws {
+        guard !name.isEmpty, !name.contains("/"), !name.hasPrefix(".") else {
+            throw EmulatorError(message: "Choose a card image from the data folder.")
+        }
+        try insertCard(folder.appendingPathComponent(name))
+    }
+
+    func insertCard(_ url: URL) throws {
         let metadata = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .isWritableKey])
         guard metadata.isRegularFile == true, metadata.isWritable == true,
               let size = metadata.fileSize, size >= 16 * 1024 * 1024,
@@ -1003,6 +1018,7 @@ struct CameraSettings: View {
             general.tabItem { Label("General", systemImage: "camera") }
             display.tabItem { Label("Display", systemImage: "display") }
             engine.tabItem { Label("Engine", systemImage: "cpu") }
+            WebSettings(web: camera.web).tabItem { Label("Web", systemImage: "globe") }
             ShortcutList().tabItem { Label("Controls", systemImage: "keyboard") }
         }.frame(width: 560, height: 440)
     }
@@ -1141,6 +1157,7 @@ struct EmulatorCommands: Commands {
                 .keyboardShortcut("s", modifiers: [.command, .shift])
                 .disabled(camera.starting || camera.inspector.importing)
             Button("NAND Studio") { openWindow(id: "nand-studio") }
+            Button("Open Web Interface") { camera.web.openInBrowser() }
         }
         CommandGroup(before: .toolbar) {
             Button("Rear View") { camera.angle = .rear }.keyboardShortcut("1")
@@ -1178,7 +1195,10 @@ struct A6KEmulator: App {
 
     init() {
         AppInfo.migrateLegacyData()
-        _camera = StateObject(wrappedValue: Camera())
+        let camera = Camera()
+        _camera = StateObject(wrappedValue: camera)
+        // The web interface does not wait for a window: it starts with the app when it is turned on.
+        camera.web.startIfEnabled()
     }
 
     var body: some Scene {
@@ -1444,7 +1464,13 @@ extension Camera {
         picker.title = "Import a camera NAND image"
         picker.prompt = "Import and Restart"
         guard picker.runModal() == .OK, let source = picker.url else { return }
-        runImageTask("Importing NAND") {
+        importNAND(from: source)
+    }
+
+    /// Import a NAND image (logical dump or QEMU image) as the new clean snapshot and restart.
+    /// `then` runs on the main thread when the import has finished or failed.
+    func importNAND(from source: URL, then: (() -> Void)? = nil) {
+        runImageTask("Importing NAND", then: then) {
             let size = try FirmwareWorkspace.size(of: source)
             let token = UUID().uuidString
             let clean = self.snapshots.appendingPathComponent("\(token).nand")
@@ -1480,7 +1506,7 @@ extension Camera {
     }
 
     func choosePartitions() {
-        guard let baseline = logicalSnapshot else {
+        guard logicalSnapshot != nil else {
             inspector.imageStatus = "Import a full logical NAND dump before applying individual partitions."
             return
         }
@@ -1489,7 +1515,18 @@ extension Camera {
         picker.canChooseDirectories = true
         picker.prompt = "Validate and Apply"
         guard picker.runModal() == .OK, let source = picker.url else { return }
-        runImageTask("Validating partition images") {
+        applyPartitions(from: source)
+    }
+
+    /// Validate a partition image or an unpacked firmware folder and write it into a copy of the imported NAND.
+    /// `then` runs on the main thread when the work has finished or failed (or at once when nothing started).
+    func applyPartitions(from source: URL, then: (() -> Void)? = nil) {
+        guard let baseline = logicalSnapshot else {
+            inspector.imageStatus = "Import a full logical NAND dump before applying individual partitions."
+            then?()
+            return
+        }
+        runImageTask("Validating partition images", then: then) {
             let input = try FirmwareWorkspace.inspect(source)
             DispatchQueue.main.async { self.inspector.firmwareChecks = input.checks }
             try FirmwareWorkspace.validateFirmwareContainers(input)
@@ -1515,8 +1552,8 @@ extension Camera {
         }
     }
 
-    private func runImageTask(_ title: String, _ operation: @escaping () throws -> String) {
-        guard !starting, !inspector.importing else { return }
+    private func runImageTask(_ title: String, then: (() -> Void)? = nil, _ operation: @escaping () throws -> String) {
+        guard !starting, !inspector.importing else { then?(); return }
         inspector.importing = true
         inspector.imageStatus = title + "…"
         queue.async {
@@ -1528,6 +1565,7 @@ extension Camera {
                     self.inspector.importing = false
                     self.inspector.imageStatus = message
                     self.start()
+                    then?()
                 }
             } catch {
                 let needsRestart = self.qmp == nil
@@ -1535,6 +1573,7 @@ extension Camera {
                     self.inspector.importing = false
                     self.inspector.imageStatus = error.localizedDescription
                     if needsRestart { self.start() }
+                    then?()
                 }
             }
         }
@@ -1644,12 +1683,16 @@ extension Camera {
         } catch { logInspector("Engine", error.localizedDescription) }
     }
 
-    func openImportedNANDInStudio() {
+    /// Open the imported logical NAND in NAND Studio. Without one, `choosing` asks for a dump with a panel;
+    /// otherwise nothing happens and the result is false.
+    @discardableResult
+    func openImportedNANDInStudio(choosing: Bool = true) -> Bool {
         guard let logicalSnapshot else {
-            nandStudio.choose()
-            return
+            if choosing { nandStudio.choose() }
+            return false
         }
         nandStudio.open(logicalSnapshot)
+        return true
     }
 
     func applyStudio(virtualSettings: Bool) {
@@ -1694,6 +1737,11 @@ extension Camera {
         confirm.addButton(withTitle: "Cancel")
         confirm.addButton(withTitle: "Cut Virtual Power").hasDestructiveAction = true
         guard confirm.runModal() == .alertSecondButtonReturn else { return }
+        cutVirtualPower()
+    }
+
+    /// Stop the engine at once, without a guest shutdown (the confirmed body of confirmVirtualPowerCut).
+    func cutVirtualPower() {
         powerOn = false
         idleSleep = false
         resetFocus()
@@ -1949,14 +1997,17 @@ extension Camera {
         }
     }
 
-    func restoreCheckpoint(_ checkpoint: Checkpoint) {
-        let confirm = NSAlert()
-        confirm.messageText = "Restore “\(checkpoint.name)”?"
-        confirm.informativeText = "The camera restarts with the NAND" + (checkpoint.card == nil ? "" : " and card") +
-            " from this checkpoint. The current state is kept as “Before last restore”."
-        confirm.addButton(withTitle: "Restore")
-        confirm.addButton(withTitle: "Cancel")
-        guard confirm.runModal() == .alertFirstButtonReturn else { return }
+    /// Restore a checkpoint. Unless `confirmed`, an alert asks first.
+    func restoreCheckpoint(_ checkpoint: Checkpoint, confirmed: Bool = false) {
+        if !confirmed {
+            let confirm = NSAlert()
+            confirm.messageText = "Restore “\(checkpoint.name)”?"
+            confirm.informativeText = "The camera restarts with the NAND" + (checkpoint.card == nil ? "" : " and card") +
+                " from this checkpoint. The current state is kept as “Before last restore”."
+            confirm.addButton(withTitle: "Restore")
+            confirm.addButton(withTitle: "Cancel")
+            guard confirm.runModal() == .alertFirstButtonReturn else { return }
+        }
         let card = cardURL
         runImageTask("Restoring checkpoint") {
             let fm = FileManager.default
@@ -1986,9 +2037,10 @@ extension Camera {
     }
 
     /// Copy host files onto the card: power the camera off, mount the image, copy, unmount, start again.
-    func injectFiles(_ files: [URL], into directory: String) {
-        guard let card = cardURL, !files.isEmpty else { return }
-        runImageTask("Copying to the card") {
+    /// `then` runs on the main thread when the copy has finished or failed (or at once when nothing started).
+    func injectFiles(_ files: [URL], into directory: String, then: (() -> Void)? = nil) {
+        guard let card = cardURL, !files.isEmpty else { then?(); return }
+        runImageTask("Copying to the card", then: then) {
             self.gracefulStop()
             let mounted = try SDCardVolume.attach(card)
             defer { SDCardVolume.detach(mounted.device) }

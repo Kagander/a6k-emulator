@@ -188,6 +188,22 @@ final class NANDStudio: ObservableObject {
         if picker.runModal() == .OK, let url = picker.url { patch(entry, from: url) }
     }
 
+    /// Stage `url` as the replacement of the selected entry (Replace… without the panel).
+    func patchSelected(from url: URL) {
+        guard let entry = current else {
+            message = "Select a file to replace."
+            return
+        }
+        patch(entry, from: url)
+    }
+
+    /// The file at `path` in the open partition, for an export without the save panel. Call on the main
+    /// thread; `read` may run on any thread.
+    func exportFile(at path: String) -> (name: String, read: () throws -> Data)? {
+        guard let volume, let file = entries.first(where: { $0.path == path }), file.kind != .folder else { return nil }
+        return (file.name, { try volume.read(file) })
+    }
+
     func acceptDrop(_ urls: [URL]) -> Bool {
         guard urls.count == 1, let url = urls.first, let entry = children.first(where: { $0.name == url.lastPathComponent }) else {
             message = "Drop one local file with the same name as an existing file in this folder."
@@ -257,7 +273,9 @@ final class NANDStudio: ObservableObject {
         }
     }
 
-    func submitCommand() {
+    /// Run the workspace command line. With `panels` false (the web interface) pull and push only select
+    /// the file and say which button transfers it, instead of opening a save or open panel.
+    func submitCommand(panels: Bool = true) {
         let line = command.trimmingCharacters(in: .whitespacesAndNewlines)
         command = ""
         guard !line.isEmpty else { return }
@@ -294,6 +312,13 @@ final class NANDStudio: ObservableObject {
                 return
             }
             selected = argument
+            if !panels {
+                updatePreview()
+                shellLines.append(words[0].lowercased() == "pull"
+                    ? "Selected \(argument). Use the Export button in Files to download it."
+                    : "Selected \(argument). Use Replace… in Files to upload its replacement.")
+                return
+            }
             if words[0].lowercased() == "pull" { exportSelected() }
             else { replaceSelected() }
             shellLines.append(message)

@@ -64,7 +64,26 @@ The camera render sits in the middle of the window and never changes size becaus
 - **NAND:** import or reset the working NAND, apply partition images, push a file into the guest's RAM disk (`/android/a6k`, executable, gone at power-off), and open **NAND Studio** (the partition file browser, NVRAM and firmware tools described below).
 - **Checkpoints:** named copies of the NAND and the card (⇧⌘S saves one). Saving pauses the guest for the copy; restoring restarts the camera and keeps the state it replaces as *Before last restore*. These are storage checkpoints: the engine's devices have no migration state, so a running machine cannot be saved and restored yet.
 
-For a development copy that leaves your camera alone, build with `A6K_APP=/path/Dev.app A6K_BUNDLE_ID=local.a6k.emulator.dev python3 Standalone/build.py` and start it with `A6K_DATA_DIR=/path/data`. `A6K_SHELL_LOG=FILE` records every byte the shell receives.
+### Web interface
+
+**Settings › Web** serves the whole workbench to a browser: **Web interface** on/off, **Port** (8611), **Allow other
+devices on this network**, the link, **Copy Link**, **Open in Browser** and **New Access Key**. **Camera › Open Web
+Interface** starts it and opens the browser. `--web` (or `A6K_WEB=1`) turns it on for one run, `A6K_WEB_PORT=n` sets
+the port for that run.
+
+The page is the same workbench, drawn by HTML and driven by the app's own camera, shell, apps and NAND Studio objects,
+so the browser and the window always show the same state and can be used together. What a browser cannot do is done
+the browser way: files are uploaded (APKs, card files, a NAND dump, partition images, the live-view photo, a binary
+to push) and downloaded (screenshots, card files, NAND Studio exports); the card is chosen from the `.img` files in
+the data folder.
+
+Access: the link is `http://127.0.0.1:PORT/#key=KEY`. The page keeps the key in its own storage and sends it in its
+first WebSocket message and with uploads and downloads; it is never put in a cookie (cookies would reach every other
+service on 127.0.0.1). Pages from other sites cannot connect (Host and Origin checks). Details, routes and the
+message format are in [`Web/PROTOCOL.md`](Web/PROTOCOL.md). Browser limits: some ⌘ shortcuts belong to the browser
+(⌘W, ⌘1–⌘3 in some browsers: ⌥1–⌥3 switch the view too), and ⇧⌘/ or F1 opens the keyboard shortcuts.
+
+For a development copy that leaves your camera alone, build with `A6K_APP=/path/Dev.app A6K_BUNDLE_ID=local.a6k.emulator.dev python3 Standalone/build.py` and start it with `A6K_DATA_DIR=/path/data`. `A6K_SHELL_LOG=FILE` records every byte the shell receives. `A6K_WEB_ROOT=DIR` serves the web page from `DIR` (for example `Standalone/Web`), so page edits need only a browser reload.
 
 ## NAND Studio
 

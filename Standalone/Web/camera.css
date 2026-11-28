@@ -1,0 +1,429 @@
+/* Camera body, LCD view and camera bar (CameraBody.swift, CameraInteraction.swift, CameraBar). */
+
+#camera.cam-root {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* CameraBody(...).padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 6) */
+.cam-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  padding: 14px 18px 6px;
+}
+
+.cam-space {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.cam-body {
+  position: absolute;
+  touch-action: none;
+}
+
+.cam-photo {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  -webkit-user-drag: none;
+}
+
+/* rotatePhoto: a circular patch of the render, rotated about the control's centre */
+.cam-rot {
+  position: absolute;
+  border-radius: 50%;
+  background-repeat: no-repeat;
+  pointer-events: none;
+  will-change: transform;
+}
+
+/* CameraDisplay */
+.cam-display {
+  position: absolute;
+  overflow: hidden;
+  background: rgb(9, 9.4, 10.2);
+  pointer-events: none;
+}
+.cam-display img {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  -webkit-user-drag: none;
+}
+.cam-display[hidden] { display: none; }
+
+/* WheelSector, Color.orange.opacity(0.26) */
+.cam-sector {
+  position: absolute;
+  pointer-events: none;
+  z-index: 0;
+}
+.cam-sector path { fill: rgba(255, 159, 10, 0.26); }
+
+/* ------------------------------------------------------------ CameraHotspot */
+
+.cam-hs {
+  position: absolute;
+  z-index: 1;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  border-radius: 9999px;
+  color: inherit;
+  font: inherit;
+  cursor: default;
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* PhysicalPressStyle */
+.cam-hs-press {
+  width: 100%;
+  height: 100%;
+  border-radius: 9999px;
+}
+.cam-hs:not(.disabled):active .cam-hs-press {
+  transform: translateY(1.5px);
+  filter: brightness(0.92);
+}
+
+.cam-hs-in {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 9999px;
+}
+.cam-hs.active .cam-hs-in {
+  transform: translateY(1.5px) scale(0.97);
+  filter: drop-shadow(0 -1px 4px rgba(0, 0, 0, 0.7));
+}
+
+/* the pressed button: the same pixels shifted down 1.5 px and darkened */
+.cam-hs-patch {
+  position: absolute;
+  inset: 0;
+  display: none;
+  border-radius: 9999px;
+  background-repeat: no-repeat;
+  filter: brightness(0.955);
+}
+.cam-hs.active .cam-hs-patch { display: block; }
+
+.cam-hs-hl {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 125, 31, 0.72);
+  background: radial-gradient(circle var(--r) at 50% 50%, rgba(255, 125, 31, 0.27), rgba(255, 125, 31, 0.02));
+  box-shadow: 0 0 10px rgba(255, 125, 31, 0.48);
+  opacity: 0;
+  transition: opacity 0.13s ease-out;
+}
+.cam-hs.lit .cam-hs-hl { opacity: 1; }
+.cam-hs.active .cam-hs-hl {
+  border: 1.9px solid rgb(255, 125, 31);
+  background: radial-gradient(circle var(--r) at 50% 50%, rgba(255, 125, 31, 0.68), rgba(255, 125, 31, 0.02));
+  box-shadow: 0 0 22px rgba(255, 125, 31, 0.85);
+}
+
+.cam-hs-glint {
+  position: absolute;
+  top: 2px;
+  left: 50%;
+  height: 2px;
+  display: none;
+  transform: translateX(-50%);
+  border-radius: 1px;
+  background: rgb(255, 217, 143);
+  filter: blur(1px);
+}
+.cam-hs.active .cam-hs-glint { display: block; }
+
+/* key presses and the start of a click flash switch at once */
+.cam-hs.snap .cam-hs-hl,
+.cam-hs.snap .cam-hs-in { transition: none; }
+
+/* end of the 0.24 s click flash: fade out over 0.3 s */
+.cam-hs.ending .cam-hs-hl {
+  transition: opacity 0.3s ease-out, box-shadow 0.3s ease-out, border-color 0.3s ease-out;
+}
+.cam-hs.ending .cam-hs-in {
+  transition: transform 0.3s ease-out, filter 0.3s ease-out;
+}
+
+/* hover name and KeyBadge, 25 pt above the control */
+.cam-hs-label {
+  position: absolute;
+  top: -25px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 7px;
+  border-radius: 9999px;
+  white-space: nowrap;
+  font-family: var(--font, -apple-system, BlinkMacSystemFont, sans-serif);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 13px;
+  color: var(--text, rgba(255, 255, 255, 0.85));
+  background: rgba(44, 44, 48, 0.78);
+  -webkit-backdrop-filter: blur(20px) saturate(1.6);
+  backdrop-filter: blur(20px) saturate(1.6);
+  box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.13s ease-out, visibility 0s linear 0.13s;
+}
+.cam-hs-label.shown {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.13s ease-out, visibility 0s;
+}
+
+/* ------------------------------------------------------------ mode dial popover */
+
+.cam-popover {
+  position: fixed;
+  z-index: 1000;
+  box-sizing: content-box;
+  width: 155px;
+  padding: 10px;
+  border-radius: 10px;
+  color: var(--text, rgba(255, 255, 255, 0.85));
+  font-family: var(--font, -apple-system, BlinkMacSystemFont, sans-serif);
+  font-size: 13px;
+  background: rgba(42, 42, 46, 0.97);
+  -webkit-backdrop-filter: blur(30px);
+  backdrop-filter: blur(30px);
+  box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.16), 0 10px 32px rgba(0, 0, 0, 0.55);
+  -webkit-user-select: none;
+  user-select: none;
+}
+.cam-popover.cam-pop-in { animation: cam-pop 0.16s ease-out; }
+.cam-popover-arrow {
+  position: absolute;
+  top: -6px;
+  width: 12px;
+  height: 12px;
+  margin-left: -6px;
+  transform: rotate(45deg);
+  background: rgba(42, 42, 46, 0.97);
+  box-shadow: -0.5px -0.5px 0 0 rgba(255, 255, 255, 0.16);
+}
+.cam-popover.above .cam-popover-arrow {
+  top: auto;
+  bottom: -6px;
+  box-shadow: 0.5px 0.5px 0 0 rgba(255, 255, 255, 0.16);
+}
+.cam-popover-list {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.cam-popover-row {
+  display: flex;
+  align-items: center;
+  padding: 5px;
+  margin: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: default;
+  outline: none;
+}
+.cam-popover-row .name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cam-popover-row .spacer { flex: 1; min-width: 8px; }
+.cam-popover-row svg { flex: none; }
+
+/* ------------------------------------------------------------ LCD view (LCDZoom) */
+
+.cam-lcdview {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+}
+.cam-lcd-area {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 12px 18px 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.cam-lcd-holder {
+  padding: 6px;
+  border-radius: 11px;
+  background: #000;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.13);
+}
+.cam-lcd-screen {
+  position: relative;
+  overflow: hidden;
+  border-radius: 6px;
+}
+.cam-display.fill {
+  position: absolute;
+  inset: 0;
+}
+.cam-lcd-vf {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  color: var(--text2, rgba(255, 255, 255, 0.55));
+  pointer-events: none;
+}
+.cam-lcd-vf[hidden] { display: none; }
+
+.cam-pads {
+  align-self: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  margin-bottom: 12px;
+  border-radius: 18px;
+  background: rgba(60, 62, 68, 0.42);
+  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(20px);
+}
+.cam-pad-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cam-divider {
+  height: 18px;
+  flex: none;
+}
+/* .bordered with .controlSize(.large) */
+#camera .btn.lg {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.cam-pad-content {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 28px;
+  white-space: nowrap;
+}
+.cam-pad-content .keybadge[hidden] { display: none; }
+/* .tint(.orange) comes from the shared .btn.tint; .offset(y: 1.5) while the key is held */
+#camera .btn.cam-pad.cam-down { transform: translateY(1.5px); }
+.cam-mode-name {
+  min-width: 70px;
+  white-space: nowrap;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 600;
+}
+.cam-dial-label {
+  font-size: 12px;
+  color: var(--text2, rgba(255, 255, 255, 0.55));
+}
+
+/* ------------------------------------------------------------ camera bar */
+
+.cam-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 18px 12px;
+  min-width: 0;
+}
+.cam-bar .btn { flex: none; }
+
+/* FocusPill */
+.cam-focus {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 9999px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 16px;
+  color: var(--text, rgba(255, 255, 255, 0.85));
+  background: rgba(255, 255, 255, 0.075);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+  cursor: default;
+  touch-action: none;
+}
+.cam-focus-icon { display: inline-flex; }
+.cam-focus.held {
+  background: rgba(255, 159, 10, 0.25);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2);
+  transform: translateY(1.3px);
+}
+.cam-focus.disabled {
+  color: var(--text3, rgba(255, 255, 255, 0.25));
+}
+
+.cam-bar-spacer {
+  flex: 1 1 auto;
+  min-width: 8px;
+}
+.cam-bar-text {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  font-family: var(--mono, ui-monospace, "SF Mono", Menlo, monospace);
+  font-size: 11px;
+  color: var(--text2, rgba(255, 255, 255, 0.55));
+}
+.cam-bar-text.alert { color: var(--accent, #ff9f0a); }
+
+/* ------------------------------------------------------------ angle change */
+
+.cam-fade { animation: cam-fade 0.23s ease-in-out; }
+.cam-lcdview.cam-fade { animation: cam-fade-scale 0.23s ease-in-out; }
+
+@keyframes cam-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes cam-fade-scale { from { opacity: 0; transform: scale(0.98); } to { opacity: 1; transform: none; } }
+@keyframes cam-pop { from { opacity: 0; } to { opacity: 1; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .cam-hs-hl,
+  .cam-hs-label,
+  .cam-hs-label.shown { transition: none; }
+  .cam-fade,
+  .cam-lcdview.cam-fade,
+  .cam-popover.cam-pop-in { animation: none; }
+}

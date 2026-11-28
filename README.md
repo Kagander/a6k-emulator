@@ -134,6 +134,17 @@ Limits to know about:
 
 [`Standalone/README.md`](Standalone/README.md) describes every panel.
 
+### In a browser
+
+The same workbench also runs in a web browser: camera body, toolbar, docks, console, NAND Studio and settings, with
+the same controls and keys. Turn it on in **Settings › Web** and click **Open in Browser**, or start the app with
+`--web`. The Mac app still runs the emulator; the browser is a second view of the same camera, so both stay in step.
+
+- Only this Mac can open the page unless **Allow other devices on this network** is on.
+- The link carries an access key (after `#key=`). Anyone with the link controls the camera, its root shell and the
+  QEMU monitor, which can run programs as you, so treat the link like a password. **New Access Key** replaces it.
+- With other devices allowed, the connection is plain HTTP: use it only on a network you trust.
+
 ## Repository layout
 
 | Path | Contents |

@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>A6K Emulator</title>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/camera.css">
+<link rel="stylesheet" href="/static/docks.css">
+<link rel="stylesheet" href="/static/console.css">
+<link rel="stylesheet" href="/static/studio.css">
+<script defer src="/static/icons.js"></script>
+<script defer src="/static/app.js"></script>
+<script defer src="/static/camera.js"></script>
+<script defer src="/static/docks.js"></script>
+<script defer src="/static/console.js"></script>
+<script defer src="/static/studio.js"></script>
+</head>
+<body>
+<div id="app">
+  <header id="toolbar"></header>
+  <div class="hair"></div>
+  <div id="banner" hidden></div>
+  <div id="workspace">
+    <div id="row">
+      <aside id="tools" class="dock"></aside>
+      <div class="dock-handle vertical" id="handle-tools" role="separator" aria-orientation="vertical" aria-label="Resize the tools dock"></div>
+      <main id="center"><div id="camera"></div></main>
+      <div class="dock-handle vertical" id="handle-inspector" role="separator" aria-orientation="vertical" aria-label="Resize the inspector dock"></div>
+      <aside id="inspector" class="dock"></aside>
+    </div>
+    <div class="dock-handle horizontal" id="handle-console" role="separator" aria-orientation="horizontal" aria-label="Resize the console"></div>
+    <section id="console" class="dock"></section>
+  </div>
+</div>
+
+<div id="studio" hidden></div>
+<div id="settings" class="modal" hidden></div>
+<div id="shortcuts" class="modal" hidden></div>
+<div id="dialog" class="modal" hidden></div>
+<div id="menu" hidden></div>
+</body>
+</html>

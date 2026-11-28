@@ -1,0 +1,217 @@
+/* NAND Studio window (InspectorWindow + NANDStudioPanel). studio.js turns #studio into a floating window with
+   the shared frame (.win.floating, .win-title, .win-close); the shared components (btn, seg, check, switch,
+   select, field, list, form-*) come from style.css. This file styles st-* classes and sizes the frame. */
+
+/* Window("NAND Studio").defaultSize(790, 650) plus the 28 px title bar; .frame(minWidth: 720, minHeight: 510). */
+#studio.st-window {
+  width: 790px; height: 678px; min-width: 720px; min-height: 538px;
+  left: 50%; top: 50%; transform: translate(-50%, -50%);
+  resize: both; outline: none;
+}
+#studio.st-window.placed { transform: none; }
+.st-titlebar { cursor: default; user-select: none; -webkit-user-select: none; touch-action: none; }
+
+#studio > .st-host {
+  flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column;
+  --st-box: rgba(255, 255, 255, .045);   /* tab view box */
+  --st-box-line: rgba(255, 255, 255, .07);
+  --st-row-alt: rgba(255, 255, 255, .03);
+  color: var(--text);
+  font: 13px/1.35 var(--font);
+}
+#studio [hidden] { display: none !important; }
+
+.st-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 16px;              /* .padding(16) */
+}
+
+/* TabView: tab buttons centred over a bordered box */
+.st-tabs {
+  flex: none;
+  display: flex;
+  justify-content: center;
+  position: relative;
+  z-index: 1;
+  margin-bottom: -11px;
+}
+.st-tabs .st-tab {
+  font: 13px var(--font);
+  color: var(--text);
+  background: rgba(255, 255, 255, .1);
+  border: .5px solid rgba(255, 255, 255, .12);
+  border-left-width: 0;
+  padding: 2px 11px;
+  height: 22px;
+  cursor: default;
+}
+.st-tabs .st-tab:first-child { border-left-width: .5px; border-radius: 6px 0 0 6px; }
+.st-tabs .st-tab:last-child { border-radius: 0 6px 6px 0; }
+.st-tabs .st-tab.on { background: #5c5c5e; }
+.st-tabbox {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--st-box);
+  border: 1px solid var(--st-box-line);
+  border-radius: 8px;
+  padding-top: 11px;
+  overflow: hidden;
+}
+.st-tabpane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+
+/* Layout helpers */
+.st-vstack { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+.st-gap12 { gap: 12px; }
+.st-fill { flex: 1; }
+.st-pad12 { padding: 12px; flex: 1; }
+.st-hstack { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.st-hstack.st-inline { display: contents; }
+.st-spacer { flex: 1; }
+.st-grow { flex: 1; min-width: 60px; }
+.st-secondary { color: var(--text2); }
+.st-cap { font-size: 10px; color: var(--text2); line-height: 1.3; }   /* .font(.caption) .secondary */
+.st-headline { font-size: 13px; font-weight: 700; }
+.st-callout { font-size: 12px; }
+.st-select { user-select: text; -webkit-user-select: text; cursor: text; }
+.st-red { color: var(--red); }
+.st-orange { color: var(--accent); }
+.st-green { color: var(--green); }
+.st-picker { display: inline-flex; align-items: center; gap: 6px; }
+.st-picker.disabled, #studio .check.disabled { opacity: .45; }
+.st-wrap { overflow-wrap: anywhere; }
+
+/* Grouped form (shared .form-*), scrolling inside the tab box */
+.st-form { flex: 1; min-height: 0; overflow: auto; padding-top: 2px; }
+#studio .form-row .form-value.st-wrap { white-space: normal; overflow-wrap: anywhere; }
+#studio .form-row .form-label { flex: 0 1 auto; }
+#studio .form-row .form-label.st-flabel { flex: 1 1 auto; min-width: 0; }
+#studio .st-textrow { display: block; }
+#studio .st-detailtext { font-size: 10px; color: var(--text2); }
+.st-result { margin-left: auto; font-size: 10px; font-weight: 600; flex: none; }
+/* Row separators across the dynamic row groups (the shared rule only joins sibling rows). */
+.st-group:empty { display: none; }
+#studio .form-row + .st-group > .form-row:first-child::before,
+#studio .st-group:not(:empty) + .st-group > .form-row:first-child::before,
+#studio .st-group:not(:empty) + .form-row:not(.caption)::before {
+  content: ""; position: absolute; top: 0; left: 10px; right: 10px; height: 1px; background: rgba(255, 255, 255, .07);
+}
+#studio .form-row.caption + .st-group > .form-row:first-child::before { display: none; }
+
+/* Tables (SwiftUI Table) */
+.st-table {
+  flex: 1;
+  min-height: 80px;
+  display: flex;
+  flex-direction: column;
+  border: .5px solid rgba(255, 255, 255, .1);
+  border-radius: 4px;
+  background: rgba(0, 0, 0, .18);
+  overflow: hidden;
+}
+.st-thead, .st-tr {
+  display: grid;
+  grid-template-columns: var(--cols);
+}
+.st-thead {
+  flex: none;
+  border-bottom: .5px solid rgba(255, 255, 255, .12);
+  background: rgba(255, 255, 255, .03);
+}
+.st-th {
+  font: 11px var(--font);
+  color: var(--text2);
+  padding: 4px 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.st-th + .st-th { border-left: .5px solid rgba(255, 255, 255, .1); }
+.st-tbody { flex: 1; min-height: 0; overflow: auto; outline: none; }
+.st-tr { cursor: default; }
+.st-tr:nth-child(even) { background: var(--st-row-alt); }
+.st-tr.sel, .st-tr.sel:nth-child(even) { background: var(--selection); color: #fff; }
+.st-tbody:not(:focus) .st-tr.sel { background: rgba(255, 255, 255, .16); color: var(--text); }  /* unfocused selection */
+.st-td {
+  padding: 2px 8px;
+  min-height: 20px;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* NVRAM: .font(.system(.caption, design: .monospaced)) on the cells */
+.st-mono-caption .st-td { font-family: var(--mono); font-size: 10px; }
+.st-bk4-table .st-td { font-size: 13px; }
+
+/* Filesystem tab */
+.st-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 4px; }
+.st-paneseg { align-self: center; width: 100%; max-width: 370px; margin-top: 10px; flex: none; }
+.st-paneholder { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.st-paneholder > * { flex: 1; }
+
+.st-split { flex: 1; min-height: 0; display: flex; }
+.st-split-left {
+  flex: 0 0 38%;
+  min-width: 215px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-height: 0;
+}
+.st-split-divider {
+  flex: none;
+  width: 1px;
+  background: rgba(0, 0, 0, .6);
+  box-shadow: 0 0 0 .5px rgba(255, 255, 255, .06);
+  cursor: col-resize;
+  position: relative;
+  touch-action: none;
+}
+.st-split-divider::before { content: ""; position: absolute; inset: 0 -4px; }
+.st-split-right {
+  flex: 1;
+  min-width: 315px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding-left: 12px;
+}
+.st-lochead { flex: none; }
+/* truncationMode(.middle): the head shrinks with an ellipsis, the tail keeps up to 60 % */
+.st-location { display: flex; min-width: 0; white-space: nowrap; }
+.st-loc-head { flex: 0 1 auto; min-width: 1.5em; overflow: hidden; text-overflow: ellipsis; }
+.st-loc-tail { flex: 0 1 auto; max-width: 60%; overflow: hidden; }
+.st-filelist { flex: 1; min-height: 0; overflow: auto; outline: none; }
+.st-filelist.drop { box-shadow: inset 0 0 0 2px var(--accent); }
+.st-filelist:not(:focus) .row.sel { background: rgba(255, 255, 255, .16); color: var(--text); }  /* unfocused selection */
+.st-filerow { display: flex; align-items: center; gap: 6px; cursor: default; user-select: none; }
+.st-filerow .st-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.st-filerow svg { flex: none; }
+.st-ic { width: 14px; flex: none; }
+.st-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+
+.st-detail { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 9px; }
+.st-detail .st-hstack { flex-wrap: wrap; }
+.st-preview { flex: 1; min-height: 0; overflow: auto; }
+.st-preview-text, .st-shell-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.st-preview-text { font: 10px/1.35 var(--mono); }
+.st-footer { flex: none; }
+
+/* VirtualShellView: ScrollView with .background(.quaternary.opacity(0.2), RoundedRectangle(8)) */
+.st-shell-out {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: rgba(255, 255, 255, .05);
+  border-radius: 8px;
+}
+.st-shell-text { font: 13px/1.35 var(--mono); padding: 12px; }

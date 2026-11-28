@@ -12,6 +12,7 @@
 !/Standalone/*.md
 !/Standalone/camera-rear.png
 !/Standalone/camera-top.png
+!/Standalone/Web/
 !/docs/
 /docs/*
 !/docs/*.png

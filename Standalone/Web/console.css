@@ -1,0 +1,150 @@
+/* Console strip (ConsoleStrip.swift) */
+
+.cs {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--well, #0d0f13);
+  color: var(--text, rgba(255,255,255,.85));
+  font-family: var(--font, -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif);
+  overflow: hidden;
+}
+
+.cs-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 36px;
+  padding: 0 10px;
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+.cs-tab {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text2, rgba(255,255,255,.55));
+  font: 500 11.5px/1.2 var(--font, -apple-system, BlinkMacSystemFont, sans-serif);
+  cursor: default;
+  white-space: nowrap;
+}
+.cs-tab svg { flex: none; }
+.cs-tab.on { color: var(--text, rgba(255,255,255,.85)); background: rgba(255,255,255,.09); }
+.cs-tab:focus-visible { outline: 2px solid var(--accent, #ff9f0a); outline-offset: -2px; }
+
+.cs-spacer { flex: 1 1 12px; min-width: 12px; }
+
+.cs-controls { flex: none; display: flex; align-items: center; min-width: 0; }
+.cs-group { display: flex; align-items: center; gap: 8px; min-width: 0; }
+
+.cs-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--gray, #8e8e93);
+}
+.cs-dot.on { background: var(--green, #30d158); }
+
+.cs-status {
+  font: 11px/1.2 var(--mono, ui-monospace, "SF Mono", Menlo, monospace);
+  color: var(--text2, rgba(255,255,255,.55));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 320px;
+}
+
+.cs-level { width: 96px; }
+.cs-filter { width: 170px; }
+
+.cs-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+.cs-content > * { flex: 1 1 auto; min-height: 0; }
+
+/* Text views (NSTextView in an NSScrollView) */
+.cs-scroll {
+  overflow-y: auto;
+  overflow-x: hidden;
+  min-height: 0;
+  position: relative;
+  outline: none;
+}
+
+.cs-text {
+  /* textContainerInset 8×6 plus the text container's 5 pt line fragment padding */
+  padding: 6px 13px;
+  font: 11.5px/1.25 var(--mono, ui-monospace, "SF Mono", Menlo, monospace);
+  white-space: break-spaces;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+  tab-size: 8;
+}
+
+.cs-term .cs-text { color: rgba(255,255,255,.86); }
+.cs-cursor { background-color: rgba(255,255,255,.2); }
+
+.cs-paste {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  border: 0;
+  padding: 0;
+  resize: none;
+  pointer-events: none;
+}
+
+.cs-line { color: rgba(255,255,255,.82); }
+.cs-line:empty::after { content: "\200b"; }   /* an empty message still takes its line, as in the native text */
+.cs-line.err { color: rgb(255,115,107); }
+.cs-line.warn { color: rgb(255,184,89); }
+
+/* Monitor */
+.cs-monitor { display: flex; flex-direction: column; min-height: 0; }
+.cs-monitor > .cs-scroll { flex: 1 1 auto; }
+.cs-monitor > .hair { flex: none; }
+.cs-mon-row {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 10px;
+  box-sizing: border-box;
+}
+.cs-prompt {
+  flex: none;
+  font: 11.5px var(--mono, ui-monospace, "SF Mono", Menlo, monospace);
+  color: var(--text2, rgba(255,255,255,.55));
+}
+.cs-mon-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  padding: 0;
+  background: transparent;
+  color: var(--text, rgba(255,255,255,.85));
+  font: 11.5px var(--mono, ui-monospace, "SF Mono", Menlo, monospace);
+}
+.cs-mon-input::placeholder { color: var(--text3, rgba(255,255,255,.25)); }
+
+.cs .empty { flex: 1 1 auto; }
