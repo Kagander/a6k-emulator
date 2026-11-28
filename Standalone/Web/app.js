@@ -298,7 +298,9 @@
   function handleFrame(buffer) {
     const bytes = new Uint8Array(buffer);
     if (bytes.length < 2 || bytes[0] !== 1) return;
-    const url = URL.createObjectURL(new Blob([bytes.subarray(1)], { type: 'image/jpeg' }));
+    // The Mac app sends JPEG, the cross-platform a6k-web server PNG: name the type after the magic bytes.
+    const png = bytes.length > 4 && bytes[1] === 0x89 && bytes[2] === 0x50 && bytes[3] === 0x4e && bytes[4] === 0x47;
+    const url = URL.createObjectURL(new Blob([bytes.subarray(1)], { type: png ? 'image/png' : 'image/jpeg' }));
     setFrame(url);
   }
 
@@ -1066,7 +1068,10 @@
       photoUpload = 0;
       update();
       try {
-        const session = await A6K.upload([files[0]], { onProgress: (p) => { photoUpload = p; photoProgress.value = p; } });
+        let file = files[0];
+        // a6k-web (no image decoders of its own for JPEG, HEIC, …) asks for PNG: the browser decodes the photo.
+        if (cam().photoNeedsPNG) file = await photoAsPNG(file);
+        const session = await A6K.upload([file], { onProgress: (p) => { photoUpload = p; photoProgress.value = p; } });
         photoUpload = null;
         update();
         await A6K.act('photo.set', { session });
@@ -1198,6 +1203,24 @@
     return { el, update };
   }
 
+  /// The photo decoded by the browser and re-encoded as PNG, at most 2048 px on its long side (the Mac app reads the
+  /// photo through a 2048 px thumbnail as well), EXIF orientation applied.
+  async function photoAsPNG(file) {
+    let bitmap;
+    try { bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
+    catch (e) { throw new Error('This browser cannot read “' + file.name + '”.'); }
+    const scale = Math.min(1, 2048 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    if (bitmap.close) bitmap.close();
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+    if (!blob) throw new Error('Could not convert “' + file.name + '”.');
+    const name = file.name.replace(/\.[^.]*$/, '') + '.png';
+    return new File([blob], name, { type: 'image/png' });
+  }
+
   // WebSettings (WebBridge.swift), read-only: the page has no action that changes the server it is talking to.
   function settingsWeb() {
     const enabled = switchControl(() => {});
@@ -1208,6 +1231,7 @@
     const lanCaption = caption('');
     const status = formValue('');
     const link = h('div', { class: 'form-row link mono selectable' }, '');
+    const howTo = caption('');
     const el = h('div', { class: 'form' },
       formSection('Web interface', [
         formRow('Web interface', h('span', { class: 'form-control' }, enabled.el)),
@@ -1218,7 +1242,7 @@
       formSection('Link', [
         formRow('Status', status),
         link,
-        caption('A browser that opened the link once stays signed in; New Access Key signs every browser out. Change these settings, copy the link with its access key or make a new key in the Mac app\'s Settings › Web.'),
+        howTo,
       ]));
     function update() {
       const w = cam().web || {};
@@ -1226,15 +1250,19 @@
       enabled.input.checked = true;
       lan.input.checked = !!w.lan;
       port.value = w.port != null ? String(w.port) : (location.port || '');
+      const machine = w.headless ? 'this computer' : 'this Mac';
       lanCaption.textContent = w.lan
-        ? 'Any device on this network that has the link can use the camera, type into its root shell and send QEMU monitor commands, which run programs as you. Turn this off when you do not need it.'
-        : 'Only this Mac can open the page. The page controls the camera, its root shell and the QEMU monitor.';
+        ? 'Any device on this network that has the link can use the camera, type into its root shell and send QEMU monitor commands, which run programs as you. The connection is plain HTTP: anyone who can watch the network traffic sees the access key and everything you do. Use it only on a network you trust and turn it off when you do not need it.'
+        : 'Only ' + machine + ' can open the page. The page controls the camera, its root shell and the QEMU monitor.';
       lanCaption.classList.toggle('warn', !!w.lan);
       status.textContent = on
         ? 'Running on ' + (w.lan ? 'all interfaces' : '127.0.0.1') + ':' + (w.port != null ? w.port : location.port)
         : 'Not connected';
-      // The page never shows the access key (it is in an HttpOnly cookie).
+      // The page never shows the access key (it keeps it in its own storage, out of sight).
       link.textContent = location.origin + '/';
+      howTo.textContent = w.headless
+        ? 'A browser that opened the link once stays signed in. The a6k-web command sets these: --port, --lan, and --new-key for a new access key (which signs every browser out); "a6k-web link" prints the link.'
+        : 'A browser that opened the link once stays signed in; New Access Key signs every browser out. Change these settings, copy the link with its access key or make a new key in the Mac app\'s Settings › Web.';
     }
     return { el, update };
   }

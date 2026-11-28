@@ -30,7 +30,9 @@
 #include "qom/object.h"
 #include "system/address-spaces.h"
 #include "trace.h"
+#ifndef _WIN32
 #include <sys/mman.h>
+#endif
 
 #define TYPE_CXD_NAND "cxd90014-nand"
 OBJECT_DECLARE_SIMPLE_TYPE(CXDNandState, CXD_NAND)
@@ -678,37 +680,87 @@ static void nand_reset(DeviceState *dev)
     s->arm7_booting = false;
 }
 
+/*
+ * The backing file is mapped shared, so every NAND write lands in the file at once (the app copies it while the
+ * guest is paused).  POSIX: mmap.  Windows: a file mapping, which behaves the same way.
+ */
+static uint8_t *nand_map_file(const char *path, bool *fresh, Error **errp)
+{
+#ifdef _WIN32
+    HANDLE file = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS,
+                              FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE) {
+        error_setg_win32(errp, GetLastError(), "cxd-nand: cannot open %s", path);
+        return NULL;
+    }
+    LARGE_INTEGER size;
+    if (!GetFileSizeEx(file, &size)) {
+        error_setg_win32(errp, GetLastError(), "cxd-nand: cannot size %s", path);
+        CloseHandle(file);
+        return NULL;
+    }
+    *fresh = size.QuadPart != (LONGLONG)FILE_SIZE;
+    if (*fresh) {
+        LARGE_INTEGER end = { .QuadPart = (LONGLONG)FILE_SIZE };
+        if (!SetFilePointerEx(file, end, NULL, FILE_BEGIN) || !SetEndOfFile(file)) {
+            error_setg_win32(errp, GetLastError(), "cxd-nand: cannot size %s", path);
+            CloseHandle(file);
+            return NULL;
+        }
+    }
+    HANDLE mapping = CreateFileMappingA(file, NULL, PAGE_READWRITE, 0, 0, NULL);
+    CloseHandle(file);
+    if (!mapping) {
+        error_setg_win32(errp, GetLastError(), "cxd-nand: cannot map %s", path);
+        return NULL;
+    }
+    uint8_t *mem = MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, FILE_SIZE);
+    CloseHandle(mapping);       /* the view keeps the mapping alive */
+    if (!mem) {
+        error_setg_win32(errp, GetLastError(), "cxd-nand: cannot map %s", path);
+    }
+    return mem;
+#else
+    int fd = open(path, O_RDWR | O_CREAT, 0644);
+    if (fd < 0) {
+        error_setg_errno(errp, errno, "cxd-nand: cannot open %s", path);
+        return NULL;
+    }
+    struct stat st;
+    fstat(fd, &st);
+    *fresh = st.st_size != (off_t)FILE_SIZE;
+    if (*fresh && ftruncate(fd, FILE_SIZE) < 0) {
+        error_setg_errno(errp, errno, "cxd-nand: cannot size %s", path);
+        close(fd);
+        return NULL;
+    }
+    uint8_t *mem = mmap(NULL, FILE_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    close(fd);
+    if (mem == MAP_FAILED) {
+        error_setg_errno(errp, errno, "cxd-nand: cannot map %s", path);
+        return NULL;
+    }
+    return mem;
+#endif
+}
+
 static void nand_realize(DeviceState *dev, Error **errp)
 {
     CXDNandState *s = CXD_NAND(dev);
     if (!s->file) {
-        s->mem = mmap(NULL, FILE_SIZE, PROT_READ | PROT_WRITE,
-                      MAP_PRIVATE | MAP_ANON, -1, 0);
-        if (s->mem == MAP_FAILED) {
-            error_setg_errno(errp, errno, "cxd-nand: no memory");
+        /* No backing file: a factory-erased NAND in memory. */
+        s->mem = g_try_malloc(FILE_SIZE);
+        if (!s->mem) {
+            error_setg(errp, "cxd-nand: no memory");
             return;
         }
         memset(s->mem, 0xff, DATA_SIZE + XTRA_SIZE);
         memset(s->mem + DATA_SIZE + XTRA_SIZE, 0, BMAP_SIZE);
         return;
     }
-    int fd = open(s->file, O_RDWR | O_CREAT, 0644);
-    if (fd < 0) {
-        error_setg_errno(errp, errno, "cxd-nand: cannot open %s", s->file);
-        return;
-    }
-    struct stat st;
-    fstat(fd, &st);
-    bool fresh = st.st_size != (off_t)FILE_SIZE;
-    if (fresh && ftruncate(fd, FILE_SIZE) < 0) {
-        error_setg_errno(errp, errno, "cxd-nand: cannot size %s", s->file);
-        close(fd);
-        return;
-    }
-    s->mem = mmap(NULL, FILE_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-    close(fd);
-    if (s->mem == MAP_FAILED) {
-        error_setg_errno(errp, errno, "cxd-nand: cannot map %s", s->file);
+    bool fresh = false;
+    s->mem = nand_map_file(s->file, &fresh, errp);
+    if (!s->mem) {
         return;
     }
     if (fresh) {

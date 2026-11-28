@@ -599,6 +599,7 @@ private final class WebConnection {
                 respond(403, "Forbidden", text: "Missing X-A6K-Key.", host: host)
                 return
             }
+            server.trust(self)          // a download with the key is not evicted for connections without it
             let kind = String(path.dropFirst("/download/".count))
             guard ["screenshot", "card", "studio"].contains(kind) else { respond(404, "Not Found", host: host); return }
             phase = .done
@@ -863,7 +864,11 @@ private final class WebConnection {
     private func deliver() {
         guard let message else { return }
         self.message = nil
-        guard message.opcode == WebSocketCodec.Opcode.text.rawValue else { return }      // the page sends no binary
+        guard message.opcode == WebSocketCodec.Opcode.text.rawValue else {
+            // The page sends no binary; before the key it is a wrong first message.
+            if !opened { closeSocket(4401, "access key") }
+            return
+        }
         guard let text = String(data: message.data, encoding: .utf8) else { closeSocket(1007); return }
         guard opened else {
             // First message: {"t":"auth","key":KEY}. Nothing reaches the bridge before it.

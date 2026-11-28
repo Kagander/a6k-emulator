@@ -145,6 +145,10 @@ the same controls and keys. Turn it on in **Settings › Web** and click **Open 
   QEMU monitor, which can run programs as you, so treat the link like a password. **New Access Key** replaces it.
 - With other devices allowed, the connection is plain HTTP: use it only on a network you trust.
 
+Without a Mac: [`WebOnly/`](WebOnly/README.md) has `a6k-web`, a single-file Python server that runs the engine on its
+own and serves the same page on macOS, Linux and Windows (Python 3.9+, no other dependencies). Linux and Windows
+still need the engine built for them; only macOS has been tested so far.
+
 ## Repository layout
 
 | Path | Contents |

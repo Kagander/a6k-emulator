@@ -12,6 +12,10 @@ NAND, which can be neither shipped to nor run inside a browser.
 browser ──HTTP + WebSocket──▶ WebServer.swift (Network.framework) ──▶ WebBridge.swift ──▶ Camera, GuestShell, …
 ```
 
+Two servers speak this protocol: the Mac app (`WebServer.swift`, `WebBridge.swift`) and `a6k-web`, the
+cross-platform Python server in `WebOnly/` that runs the engine without the Mac app (see `WebOnly/PORTING.md`). LCD
+frames are JPEG from the Mac app and PNG from a6k-web; the page names the type after the magic bytes.
+
 ## Files
 
 | File | Owner | Contents |
@@ -132,7 +136,8 @@ card: name|null, cardImages: [file names of *.img in the data folder, sorted], c
 inputPhotoName: string|null, inputPhotoError: string|null, folder: data folder path,
 checkpoints: [{id, name, date: ISO-8601, card: string|null}],
 sequences: [{name, steps}],                                     // TestSequence.all, steps = count
-web: {lan: bool, port: n}
+web: {lan: bool, port: n, headless: bool}       // headless: served by a6k-web (WebOnly/), not the Mac app
+photoNeedsPNG: bool                              // a6k-web only: the page converts the live-view photo to PNG before photo.set
 ```
 `inspector`
 ```

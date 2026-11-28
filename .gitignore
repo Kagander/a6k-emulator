@@ -13,6 +13,10 @@
 !/Standalone/camera-rear.png
 !/Standalone/camera-top.png
 !/Standalone/Web/
+!/WebOnly/
+/WebOnly/dist/
+__pycache__/
+*.pyc
 !/docs/
 /docs/*
 !/docs/*.png
