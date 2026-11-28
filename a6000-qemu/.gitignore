@@ -1,0 +1,39 @@
+# QEMU 10.1.0 with the camera machine applied is vendored in qemu/; only its build tree is ignored
+/qemu/build/
+# firmware-derived / generated binaries — never commit
+/re/vmlinux.elf
+/provision/prov.cpio
+/provision/a6kcopy
+*.nand
+*.img
+__pycache__/
+*.pyc
+.DS_Store
+/state/
+/re/ida_stor/
+# --- never publish (Sony copyright / the owner's device data) ---
+# initramfs bundles Sony kernel modules + firmware userland; rebuilt by run.sh
+/provision/*.cpio
+# Hex-Rays output of Sony binaries
+/re/ida_stor/
+# real-camera logs; NAND dump of the owner's camera; data generated from the updater (tools/mkdata.py)
+/re/real_kernel_log.txt
+/data/*.bin
+/data/*.BIN
+/data/wbi/
+# official updater (Sony firmware), unpacked locally
+/firmware/
+# build products
+/tools/*.dylib
+/tools/*.so
+# --- a6000-qemu additions ---
+# Sony updater packages / firmware containers
+*.exe
+*.dat
+*.FDAT
+# raw dumps from the owner's A6000 (NAND, NVRAM/backup, RAM, SWD)
+/dumps
+/provision/pploader
+/tools/pphook/pphook.so
+/firmware_a6300/
+/mods/look/gammamod

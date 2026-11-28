@@ -6,7 +6,7 @@ A6K Emulator runs the unmodified firmware of an a6000-series mirrorless camera (
 
 ## Building
 
-From the workspace, run `python3 Standalone/build.py`. It packages the locally prepared QEMU build, firmware and pristine emulated NAND into **A6K Emulator.app**. Engine changes are carried in `Standalone/camera-capture.patch`; the top-level README has the full build steps.
+From the workspace, run `python3 Standalone/build.py`. It packages the locally prepared QEMU build, firmware and pristine emulated NAND into **A6K Emulator.app**. The engine sources are in `a6000-qemu/`; the top-level README has the full build steps.
 
 ## Using the emulator
 
@@ -53,7 +53,7 @@ The inspector does not expose guest instruction rate, a separate Android logcat 
 
 ### Local Git checkpoints
 
-The workspace Git history tracks standalone source and generated renders. The nested upstream checkouts, app bundle, logs, images containing camera data, and firmware are ignored. The workspace repository has no remotes. Use `git log --oneline` to find a checkpoint.
+The repository tracks the app, the engine (`a6000-qemu/`, including the QEMU source) and the renders. The app bundle, logs, camera data, NAND images and firmware are ignored. Use `git log --oneline` to find a checkpoint.
 
 ### Firmware studio
 
@@ -81,6 +81,6 @@ A full shutter press now saves a photo to the virtual SD card. The firmware runs
 
 Without a lens the firmware only releases the shutter when **Release w/o Lens** is **Enable** and **AF w/ shutter** is **Off** (MENU → Custom Settings, page 3). In **RAW & JPEG** quality the camera also writes an `.ARW`, but that file contains no picture. Playback shows the photos the emulator took (single view, index with thumbnails, histogram view, zoom, delete). Continuous shooting works, and Sweep Panorama ends with the camera's own "could not shoot" notice because the virtual camera cannot be swept. Movie recording is not emulated: the MOVIE button only shows a notice.
 
-The engine changes for this are in `Standalone/camera-capture.patch` (apply with `patch -p1` in the QEMU source tree, then rebuild): the sub-micro's capture handshake, the DFE DMA engine and read-out events, the OPD still-pass results, the completion interrupts of the still pipeline units, and a model of the ZIMA JPEG codec commands with a baseline JPEG encoder and decoder, plus the scaler and display changes Playback needs. Until 2026-11-28 the handshake messages were 8 bytes too long, which corrupted the firmware's message pool and made the camera hang at random after a shot; see `AGENTS.md`.
+The engine models for this live in `a6000-qemu/qemu-overlay/` (applied in `a6000-qemu/qemu/`): the sub-micro's capture handshake, the DFE DMA engine and read-out events, the OPD still-pass results, the completion interrupts of the still pipeline units, and a model of the ZIMA JPEG codec commands with a baseline JPEG encoder and decoder, plus the scaler and display changes Playback needs. Until 2026-11-28 the handshake messages were 8 bytes too long, which corrupted the firmware's message pool and made the camera hang at random after a shot; see `AGENTS.md`.
 
 If the firmware stalls on a bare photo or a blank panel while opening Playback or Menu, the app checks for SD writes and can restart directly into the requested camera screen. This uses the camera loader’s RAM wake reason. A shutter press still goes to the firmware. The Playback index lists media registered on the inserted virtual SD card.

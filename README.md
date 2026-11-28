@@ -6,7 +6,7 @@ A6K Emulator runs the **unmodified firmware of an a6000-series mirrorless camera
 
 No sensor exists, so the "scene" is a photo you choose, or colour bars without one. Everything else, from the menus to the JPEG on the memory card, is produced by the camera's own code.
 
-> **No firmware is included.** You need a camera you own, a dump of its NAND and the official 3.21 updater. See [Building](#building).
+> **Everything except firmware is here:** the Mac app, the emulator engine and the full QEMU source it builds on. No camera firmware or camera data is included. You need a camera you own, a dump of its NAND and the official 3.21 updater. See [Building](#building).
 
 ## What works
 
@@ -30,24 +30,25 @@ No sensor exists, so the "scene" is a photo you choose, or colour bars without o
 
 ## Building
 
-The engine is [voxivoid/a6000-qemu](https://github.com/voxivoid/a6000-qemu) (QEMU 10.1.0 plus the camera machine model). This repository adds the Mac app and one patch with the engine work it needs: capture, Playback, GPU and input fixes, and performance.
+Everything builds from this repository. Only the camera data in step 2 comes from you.
 
-1. **Clone both repositories**, with the engine inside this one at the commit the patch is made for:
+1. **Clone the repository.**
    ```sh
    git clone https://github.com/Kagander/a6k-emulator.git
    cd a6k-emulator
-   git clone https://github.com/voxivoid/a6000-qemu.git
-   git -C a6000-qemu checkout 3a039c5
    ```
-2. **Prepare the camera data.** Follow [`a6000-qemu/data/README.md`](https://github.com/voxivoid/a6000-qemu/blob/3a039c5/data/README.md): unpack the 3.21 updater with fwtool, extract the warm-boot data, dump your camera's NAND and run `./provision.sh <your dump>`. Then keep an untouched copy, which becomes the app's first-run seed:
+2. **Prepare the camera data.** Follow [`a6000-qemu/data/README.md`](a6000-qemu/data/README.md): unpack the 3.21 updater with [fwtool.py](https://github.com/ma1co/fwtool.py), extract the warm-boot data, dump your camera's NAND and provision the emulated NAND. Then keep an untouched copy, which becomes the app's first-run seed:
    ```sh
-   cp -c a6000-qemu/state/a6000.nand a6000-qemu/state/a6000.nand.pristine
+   cd a6000-qemu
+   ./provision.sh dumps/<your dump>
+   cp -c state/a6000.nand state/a6000.nand.pristine
+   cd ..
    ```
-3. **Build the engine.**
+   Provisioning builds a small ARM helper, `provision/a6kcopy`, with an ARM bare-metal compiler (`arm-none-eabi-gcc`, for example the Arm GNU Toolchain). The command is at the top of `a6000-qemu/provision/a6kcopy.c`. All of these files stay on your Mac; Git ignores them.
+3. **Build the engine.** The QEMU source and the libraries it normally downloads during configure are included, so this works offline:
    ```sh
    brew install ninja pkgconf glib pixman sdl2 libslirp libusb
-   (cd a6000-qemu && ./setup-qemu.sh)
-   patch -d a6000-qemu/qemu -p1 < Standalone/camera-capture.patch
+   mkdir -p a6000-qemu/qemu/build
    (cd a6000-qemu/qemu/build && ../configure --target-list=arm-softmmu --enable-sdl --enable-slirp --disable-gtk --disable-docs && ninja qemu-system-arm)
    ```
 4. **Build the app.**
@@ -57,6 +58,18 @@ The engine is [voxivoid/a6000-qemu](https://github.com/voxivoid/a6000-qemu) (QEM
    ```
 
 `A6K Emulator.app` contains the firmware and your camera's NAND. Keep it on your Mac; don't upload or share it.
+
+## About the engine
+
+`a6000-qemu/` started as [voxivoid/a6000-qemu](https://github.com/voxivoid/a6000-qemu) (forked at `3a039c5`), a QEMU 10.1.0 machine model of the camera that boots the firmware to its menus. A6K Emulator changed it substantially to make the camera usable end to end:
+
+- **Taking pictures:** the sub-microcontroller's capture handshake (with the message-length fix that stopped random hangs after a shot), an event-driven link model, the image front end and its DMA, exposure statistics, the still-pipeline units, and the JPEG codec commands with a baseline encoder and decoder. Continuous shooting and Sweep Panorama no longer hang.
+- **Playback:** decoding and resizing photos into the display buffers, packed YUV display layers, the histogram and zoom views, and index thumbnails (a shader-emulation fix).
+- **Input:** the top control dial as its own counter, one control-wheel step per click, and edge-triggered pin interrupts so key presses and releases are no longer lost.
+- **GPU:** command-list sub-calls of any length, which made Android camera apps visible, and a much faster GPU model: rendering on its own thread outside the emulator's global lock, multi-threaded shading, and a leaner shader interpreter.
+- **Power-on** goes to the shooting screen again after a Playback boot.
+
+`a6000-qemu/qemu/` is upstream QEMU 10.1.0 with the camera machine applied (`qemu-overlay/` and `patches/`). The meson subprojects it needs (berkeley-softfloat-3, berkeley-testfloat-3, dtc, keycodemapdb) are included. Upstream's own documentation is in [`a6000-qemu/README.md`](a6000-qemu/README.md), and the A6K Emulator notes are in [`AGENTS.md`](AGENTS.md).
 
 ## Using it
 
@@ -85,20 +98,22 @@ Click the controls on the rendered body, or use the keyboard. **?** shows each k
 | --- | --- |
 | `Standalone/*.swift` | The Mac app: camera body, controls, engine session, settings, inspector, NAND and firmware tools |
 | `Standalone/build.py` | Packages the engine, firmware and NAND seed into `A6K Emulator.app` |
-| `Standalone/camera-capture.patch` | All engine changes, against `voxivoid/a6000-qemu@3a039c5` with paths relative to the QEMU tree |
 | `Standalone/camera-*.png` | The camera renders used for the clickable body |
-| `Tools/regen-capture-patch.py` | Rebuilds the patch from a working engine checkout |
+| `a6000-qemu/qemu-overlay/` | The camera machine and its device models (SoC units, sub-microcontroller, GPU, display, storage) |
+| `a6000-qemu/qemu/` | QEMU 10.1.0 with the camera machine applied; build here |
+| `a6000-qemu/provision/`, `a6000-qemu/tools/` | NAND provisioning, data extraction, debugging tools, USB cable backend for app installation |
+| `a6000-qemu/docs/` | Reverse-engineering notes on the camera hardware |
 | `Tools/ida/` | Helpers for reverse-engineering the camera software with IDA Pro |
 | `AGENTS.md` | Developer notes: how each part of the camera is modelled, what was verified, open problems |
 
 ## Credits
 
-- [voxivoid/a6000-qemu](https://github.com/voxivoid/a6000-qemu), the QEMU machine model this builds on, and [QEMU](https://www.qemu.org).
+- [voxivoid/a6000-qemu](https://github.com/voxivoid/a6000-qemu), the camera machine model the engine grew from, and [QEMU](https://www.qemu.org) with the libraries in `a6000-qemu/qemu/subprojects/`.
 - [ma1co/fwtool.py](https://github.com/ma1co/fwtool.py) and [ma1co/Sony-PMCA-RE](https://github.com/ma1co/Sony-PMCA-RE) for firmware unpacking and app installation.
 
 ## License
 
-[GPL-2.0](LICENSE), like QEMU and voxivoid/a6000-qemu, which the engine patch builds on. The license covers this repository's code, patch and artwork. It does not cover camera firmware, which is not included and remains its owner's.
+[GPL-2.0](LICENSE). The engine is GPL-2.0 like voxivoid/a6000-qemu ([`a6000-qemu/LICENSE`](a6000-qemu/LICENSE)). QEMU and its bundled libraries keep their own licenses (mostly GPL-2.0-or-later, some files and subprojects under compatible licenses; see [`a6000-qemu/qemu/LICENSE`](a6000-qemu/qemu/LICENSE) and each file's header). Camera firmware is not included and is not covered by any of these licenses.
 
 ## Disclaimer
 
