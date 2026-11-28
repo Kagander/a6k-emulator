@@ -96,6 +96,10 @@ Click the controls on the rendered body, or use the keyboard. **?** shows each k
 - [voxivoid/a6000-qemu](https://github.com/voxivoid/a6000-qemu), the QEMU machine model this builds on, and [QEMU](https://www.qemu.org).
 - [ma1co/fwtool.py](https://github.com/ma1co/fwtool.py) and [ma1co/Sony-PMCA-RE](https://github.com/ma1co/Sony-PMCA-RE) for firmware unpacking and app installation.
 
+## License
+
+[GPL-2.0](LICENSE), like QEMU and voxivoid/a6000-qemu, which the engine patch builds on. The license covers this repository's code, patch and artwork. It does not cover camera firmware, which is not included and remains its owner's.
+
 ## Disclaimer
 
 This is an independent research project. It is not affiliated with, endorsed by or sponsored by the camera's manufacturer. Product and company names that appear in the technical notes only identify the hardware being emulated and belong to their owners. Use it only with firmware and data from a camera you own.
