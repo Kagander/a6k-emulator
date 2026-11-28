@@ -8,6 +8,24 @@ No sensor exists, so the "scene" is a photo you choose, or colour bars without o
 
 > **Everything except firmware is here:** the Mac app, the emulator engine and the full QEMU source it builds on. No camera firmware or camera data is included. You need a camera you own, a dump of its NAND and the official 3.21 updater. See [Building](#building).
 
+## Screenshots
+
+The workbench with the camera on its shooting screen: tools dock on the left, live CPU and GPU readings on the right, the camera's root shell below.
+
+![The workbench window: camera body with the shooting screen on its LCD, tools dock, inspector dock and the root shell](docs/screenshot-workbench.png)
+
+DoomCam (Freedoom) running as an Android camera app on the emulated LCD. The GPU readings on the right show the emulated GPU at work.
+
+![Doom running on the emulated camera's LCD](docs/screenshot-doom.png)
+
+The same session with the SD card browser and the app's own log lines in the Logcat tab.
+
+![Doom running, with the SD card browser and Android log](docs/screenshot-doom-logcat.png)
+
+The Top view, with the shutter, power lever, mode dial and control dial.
+
+![The workbench with the camera seen from the top](docs/screenshot-top.png)
+
 ## What works
 
 | Area | Status |
