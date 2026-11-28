@@ -25,7 +25,7 @@ If you change QEMU source, rebuild it first with `ninja -C a6000-qemu/qemu/build
 
 ## Private state and Git
 
-- Working state lives in `~/Library/Application Support/A6K Emulator/`. The active NAND is `camera.nand`. The app ships a private seed at `A6K Emulator.app/Contents/Resources/camera.nand`.
+- Working state lives in `~/Library/Application Support/A6K Emulator/`. The active NAND is `camera.nand`. Workbench checkpoints (NAND and card copies) are under `Checkpoints/` there. The app ships a private seed at `A6K Emulator.app/Contents/Resources/camera.nand`.
 - Clone the working NAND and card for experiments that write to them. Quit the running emulator before replacing active storage, and keep a local backup. Resetting to the clean seed rolls back guest state, including installed apps.
 - **Branding (2026-11-28).** The app is **A6K Emulator** (bundle `local.a6k.emulator`, executable `A6KEmulator`, data folder `A6K Emulator`; `AppInfo` in `Camera.swift` moves the old `Alpha 6000 Emulator` folder and `local.sonya6000.emulator` settings on first launch). Keep manufacturer logos, wordmarks and product badges out of the UI, the renders and user-facing text; technical notes may name the hardware. The renders were retouched (wordmark, model badge, recording-format logo, megapixel label) without moving any control. The QEMU machine type is still `sony-a6000` inside the engine.
 - The root Git history is local only. Use local checkpoints before and after project changes. Inspect staged paths before committing. Keep firmware, NAND, SD images, app bundles, APKs, game data, and logs out of Git.
@@ -68,6 +68,8 @@ If you change QEMU source, rebuild it first with `ninja -C a6000-qemu/qemu/build
 - **Synthetic JPEGs.** DCF-style JPEGs with Exif, a 160x120 thumbnail and an R98 interop IFD were not registered by the firmware's image-database creation. Use real camera files for Playback tests.
 
 ## Developer workbench (2026-11-28)
+
+- **State.** Built, in the user's app bundle since 2026-11-28, and exercised in a dev copy: shell typing, logcat, kernel and engine tabs, monitor (HMP and QMP), CPU and GPU meters, MMIO trace, GDB TCP switch, package list, launch, stop, checkpoint save and restore, card browser, a button sequence, keep awake. Not exercised: the file pickers and drag and drop, uninstall, a real APK install, card injection from the app (its `hdiutil` steps were run by hand).
 
 - **Test without touching the user's camera.** `A6K_APP=DIR/Dev.app A6K_BUNDLE_ID=local.a6k.emulator.dev python3 Standalone/build.py` builds a second bundle with its own settings; start it with `open -n --env A6K_DATA_DIR=DIR/data DIR/Dev.app` on clones (`cp -c`) of the NAND and card. `A6K_SHELL_LOG=FILE` records the bytes the shell receives.
 - **Shell.** The app starts the engine with `console=ttyAM1` and `-serial unix:…/shell.sock` (setting `guestShell`, default on). The stock shell has no controlling tty: Ctrl-C needs `exec busybox getty -n -l /bin/ash 115200 ttyAM1` (the Job Control button). Busybox 1.13.4 has no `head`, `tail`, `env`, `tr` links; call them as `busybox NAME`. The camera still enters power save after its own idle time (1 minute by default), which ends shell sessions and fails scripted jobs; **Keep awake** (inspector, setting `keepAwake`) presses host key H (flash pop-up, no visible effect) every 30 s and held a camera awake for 3 minutes without input.

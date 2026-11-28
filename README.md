@@ -19,6 +19,7 @@ No sensor exists, so the "scene" is a photo you choose, or colour bars without o
 | Sweep Panorama | Shoots its sequence, then the camera reports it could not stitch (the virtual camera cannot be swept) |
 | Playback: single view, index with thumbnails, histogram, zoom, delete, folders | Works |
 | Android camera apps (installed over the emulated USB cable), e.g. DoomCam with Freedoom at about 28 fps | Works |
+| Developer workbench: root shell, logcat, QEMU monitor, CPU and GPU telemetry, GDB, app and storage tools | Works; see [Developer workbench](#developer-workbench) for the limits |
 | Movie recording | Not emulated (the MOVIE button shows a notice) |
 | Lens, sensor image, Wi-Fi, NFC, audio | Not emulated |
 
@@ -89,8 +90,30 @@ Click the controls on the rendered body, or use the keyboard. **?** shows each k
 - **Settings → General** chooses the virtual SD card (create a 4 GB card, attach a raw image, eject) and the photo used as the scene.
 - **Settings → Display** sets the LCD refresh rate and scaling. **Settings → Engine** sets the GPU threads and opens the data folder (`~/Library/Application Support/A6K Emulator`).
 - The camera goes into power save after its own *Power Saving Start Time* (1 minute by default; change it in the camera's Setup menu).
-- **Camera apps** install by dropping an `.apk` on the Apps tab, or like on the real camera with [Sony-PMCA-RE](https://github.com/ma1co/Sony-PMCA-RE) and the virtual USB cable backend in `a6000-qemu/tools/pmca-socket/`.
-- The window is a **developer workbench** around the camera: a console strip (root shell, logcat, kernel log, QEMU monitor), an inspector dock (CPU and GPU activity, MMIO tracing, GDB, test sequences) and a tools dock (APK install and app list, SD card browser, NAND tools, checkpoints). See [`Standalone/README.md`](Standalone/README.md).
+- **Camera apps** install like on the real camera with [Sony-PMCA-RE](https://github.com/ma1co/Sony-PMCA-RE) and the virtual USB cable backend in `a6000-qemu/tools/pmca-socket/`, or from the workbench's Apps tab (below).
+
+## Developer workbench
+
+The window is built for firmware development, reverse engineering and camera-app testing. The camera render stays whole in the centre; three docks around it open, close and resize on their own (**View** menu or the toolbar buttons).
+
+| Where | What it gives you |
+| --- | --- |
+| Toolbar | Power, cold restart, warm reset and wake-up, boot into the shooting screen, Menu, Playback or the firmware updater, checkpoints, Rear / Top / LCD, engine state, GDB endpoint |
+| Console strip (⌘`) | **Shell:** the firmware's own root shell on UART 2. **Logcat:** Android's log, read from guest memory. **Kernel** and **Engine** logs with filters and export. **Monitor:** QEMU commands, HMP or QMP |
+| Inspector dock (⌥⌘I) | vCPU load, GPU activity (busy share, draw calls, shaded pixels), MMIO trace counts, pause / step / reset, GDB on a private socket or a TCP port, kit lens, keep awake, power cut, scripted button and dial sequences |
+| Tools dock (⌥⌘T) | **Apps:** install an `.apk`, list, launch, stop and uninstall packages. **Card:** browse the SD image, export files, copy files in. **NAND:** import, reset, apply partition images, push a binary into the guest. **Checkpoints:** named copies of the NAND and card |
+
+Limits to know about:
+
+- The shell needs the camera started with `console=ttyAM1` (the default; **Settings → Engine** switches back to the stock kernel command line). The stock shell has no controlling terminal, so Ctrl-C only works after pressing **Job Control**.
+- There is no adb: the engine has no network. The shell and logcat use the UART and guest memory instead.
+- **Launch** starts an app in Android, but the firmware hands the LCD to Android only when the app is opened from MENU → Application.
+- APK install through the Apps tab uploads the file over the shell and runs the firmware's `pm install`. It was tested up to `pm`'s answer with a dummy package; the Sony-PMCA-RE route above is the one tested with real apps.
+- Checkpoints hold storage, not a running machine: restoring one restarts the camera. The engine's device models cannot save their state yet.
+- Battery level and the clock tree are not modelled and read `N/A`.
+- The camera's power save (1 minute by default) ends shell sessions; **Keep awake** in the inspector holds it off.
+
+[`Standalone/README.md`](Standalone/README.md) describes every panel.
 
 ## Repository layout
 
