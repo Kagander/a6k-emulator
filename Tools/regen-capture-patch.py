@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Regenerate Standalone/camera-capture.patch from the nested a6000-qemu
-checkout: every modified or new file under qemu-overlay/ against its HEAD,
-with paths relative to the QEMU source tree.  The three sections for files
+checkout: every file under qemu-overlay/ that differs from the published
+upstream commit (BASE, default 3a039c5, the voxivoid/a6000-qemu commit the engine work is based on), with
+paths relative to the QEMU source tree.  The three sections for files
 that only exist in the QEMU tree (meson.build, trace-events) are carried
 over from the existing patch.  Run from the workspace root."""
 import os, re, shutil, subprocess, tempfile
@@ -17,15 +18,17 @@ def sections(text):
 
 tmp = tempfile.mkdtemp()
 try:
-    status = subprocess.run(["git", "-C", nested, "status", "--short", "qemu-overlay"],
-                            capture_output=True, text=True, check=True).stdout
-    for line in status.splitlines():
-        path = line[3:]
+    base = os.environ.get("BASE", "3a039c5")
+    changed = subprocess.run(["git", "-C", nested, "diff", "--name-only", base, "--", "qemu-overlay"],
+                             capture_output=True, text=True, check=True).stdout.split()
+    untracked = subprocess.run(["git", "-C", nested, "ls-files", "--others", "--exclude-standard", "qemu-overlay"],
+                               capture_output=True, text=True, check=True).stdout.split()
+    for path in sorted(set(changed + untracked)):
         rel = path[len("qemu-overlay/"):]
         for side in ("a", "b"):
             os.makedirs(os.path.join(tmp, side, os.path.dirname(rel)), exist_ok=True)
         shutil.copy(os.path.join(nested, path), os.path.join(tmp, "b", rel))
-        head = subprocess.run(["git", "-C", nested, "show", "HEAD:" + path], capture_output=True)
+        head = subprocess.run(["git", "-C", nested, "show", base + ":" + path], capture_output=True)
         if head.returncode == 0:
             open(os.path.join(tmp, "a", rel), "wb").write(head.stdout)
     new = subprocess.run("diff -ruN a b; true", shell=True, cwd=tmp,

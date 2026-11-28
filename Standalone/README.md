@@ -6,7 +6,7 @@ A6K Emulator runs the unmodified firmware of an a6000-series mirrorless camera (
 
 ## Building
 
-From the workspace, run `python3 Standalone/build.py`. It packages the locally prepared QEMU build, firmware and pristine emulated NAND into **A6K Emulator.app**. Engine changes are carried as patches (`Standalone/camera-capture.patch`, `Standalone/native-input.patch`) for a QEMU tree with the camera device overlay.
+From the workspace, run `python3 Standalone/build.py`. It packages the locally prepared QEMU build, firmware and pristine emulated NAND into **A6K Emulator.app**. Engine changes are carried in `Standalone/camera-capture.patch`; the top-level README has the full build steps.
 
 ## Using the emulator
 
@@ -71,7 +71,7 @@ The linter checks the partition allowlist, CRC32/size entries, TPZL block bounds
 
 Select **Settings → Live-view input → Choose Photo…**. Changing the input restarts a powered-on camera. QEMU feeds the photo into the firmware’s grayscale live-view buffer. The camera firmware draws its overlays and handles shutter, menu, and playback. The selected source photo is used for live view only.
 
-The bundled QEMU includes a direct copy for native-size live-view input. To reproduce that optimization on a fresh QEMU checkout with the camera overlay installed, apply `Standalone/native-input.patch` from the workspace to the QEMU source tree, rebuild `qemu-system-arm`, then run the app build. Smaller inputs and other source formats continue through the scaling path.
+The engine copies native-size live-view input rows directly; smaller inputs and other source formats go through the scaling path.
 
 The bundled QEMU also models the camera's digital front end used by half-press live view: the DFE interrupt controller (GIC 136), the two DFE P2S sensor serialisers at `0xFC088000`/`0xFC089000`, and the sync-generator start bits. Without it, a half press floods the guest log with `Last frame is not started` and P2S timeouts.
 

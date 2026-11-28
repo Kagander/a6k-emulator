@@ -2,15 +2,18 @@
 /*
 !/.gitignore
 !/AGENTS.md
+!/README.md
 !/Standalone/
 /Standalone/*
 !/Standalone/*.swift
-!/Standalone/native-input.patch
 !/Standalone/camera-capture.patch
 !/Standalone/*.py
 !/Standalone/*.md
 !/Standalone/camera-rear.png
 !/Standalone/camera-top.png
+!/docs/
+/docs/*
+!/docs/*.png
 !/Tools/
 /Tools/*
 !/Tools/*.py
@@ -40,9 +43,3 @@ outDir/
 firmware/
 nand/
 dumps/
-
-# Camera Snake app source.
-!/Snake/
-/Snake/*
-!/Snake/AndroidManifest.xml
-!/Snake/SnakeActivity.java
