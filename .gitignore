@@ -54,3 +54,4 @@ dumps/
 /a6000-qemu/mods/*/build/
 /a6000-qemu/mods/*/.mm1_page_kids
 /a6000-qemu/mods/*/.mm2_page_kids
+/a6000-qemu/mods/*/.mm3_page_kids
