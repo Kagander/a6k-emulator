@@ -53,3 +53,4 @@ dumps/
 # a6000 mods: per-boot build output and installer state
 /a6000-qemu/mods/*/build/
 /a6000-qemu/mods/*/.mm1_page_kids
+/a6000-qemu/mods/*/.mm2_page_kids
