@@ -3,8 +3,9 @@
 Adds rows to Sony's own Setup menu (Setup page 6). RAM-only: nothing is written to NAND or
 files, and a reboot removes it.
 
-- **Stage 3 (current):** two rows.
+- **Stage 3 (current):** three rows.
   - **PerfFix** On/Off: the [`../perffix`](../perffix) mod.
+  - **PhotonBin 6MP** On/Off: the [`../photonbin`](../photonbin) RAW binning mod (grayed until installed).
   - **Look**: Off / LogC3 / S-Log2 / Black & White / Classic Chrome, written into the ISP gamma and
     colour matrix, the parts upstream's a6000 look kit verified on a real ILCE-6000.
   Tested in this emulator only. The emulator does not apply the ISP look to images, so the picture
@@ -15,7 +16,7 @@ files, and a reboot removes it.
 ## Use stage 3 (emulator booted with `A6K_SHELL=46310`, MENU closed)
 
 ```sh
-python3 -I mm3_install.py install                 # PerfFix row (state only) + Look row
+python3 -I mm3_install.py install                 # PerfFix row (state only), Look row, PhotonBin row
 python3 -I mm3_install.py status                  # counters, active look, err, frozen writers, slots
 python3 -I mm3_install.py revert                  # set Look to Off first; revert refuses otherwise
 # optional PerfFix link: install PerfFix first, then the menu with --link-pf;
@@ -32,7 +33,7 @@ Space used (per boot, found from `/proc/<pid>/maps`): code in the zero tail of l
 +0x9a00 (that rw page is zero from +0x963c), menu state and nodes in libObj.so's .bss tail. Labels
 reuse stock strings ("Off", "S-Log2", "Black & White") and four unreferenced ones ("Silent Shutter
 Mode" -> "PerfFix", "Silent Control Dial" -> "Look", "Silent Multi Controller" -> "LogC3",
-"Picture Profile" -> "Classic Chrome").
+"Picture Profile" -> "Classic Chrome", "Dual Video REC" -> "PhotonBin 6MP").
 
 ## Use stage 2
 

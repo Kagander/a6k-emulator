@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """a6000 Mods menu, stage 3: two NEW rows on a Setup page, "PerfFix" (ProcId 0xF0, On/Off) and
-"Look" (ProcId 0xF1: Off / LogC3 / S-Log2 / Black & White / Classic Chrome in the ISP; see mods_menu3.c).
+"Look" (ProcId 0xF1: Off / LogC3 / S-Log2 / Black & White / Classic Chrome in the ISP; see mods_menu3.c),
+and "PhotonBin 6MP" (ProcId 0xF2, On/Off; grayed unless ../photonbin/pb_install.py installed it).
 
 RAM-only, no kill -STOP. Run with MENU closed. Revert refuses while Look is not Off.
   mm3_install.py layout|probe|install|status|revert [--link-pf] [--page VU2_OFF]
@@ -19,6 +20,7 @@ Regions (each checked against expected original bytes, read back, rolled back on
   str_4f20b   string_english.uxc private copy: unused "Silent Multi Controller" -> "LogC3"
   str_4f6d9   string_english.uxc private copy: unused "Picture Profile" -> "Classic Chrome"
   tables      libmprdummy rw page tail +0x9a00: LogC3 + S-Log2 gamma tables (768 B)
+  str_4f5b2   string_english.uxc private copy: unused "Dual Video REC" -> "PhotonBin 6MP"
   vt_*        viewUnified2 CmnViewProcessDataMgr vtable slots +0xC,+0x20,+0x24,+0x30,+0x38
   page_kids   page node +4 -> new kids array     (written before page_cnt)
   page_cnt    page node +8 -> n+2
@@ -47,9 +49,10 @@ MAGIC = 0x53444f4d
 CC_NODE_VPTR = 0x18f2d8               # _ZTV18CmnViewSettingNode + 8
 CC_PROPS_ON, CC_PROPS_OFF = 0x1bc9ac, 0x1c755c   # stock Demo Mode On/Off props objects (0xF/0x10 = 0 / 1)
 DEFAULT_PAGE = 0x4c63b0               # tree 29 Setup page 6
-PK_OFF = 0x184                        # page kids array offset inside the nodes block
-TEXTS = {0x04f290: "PerfFix", 0x04f18c: "Look", 0x04f20b: "LogC3", 0x04f6d9: "Classic Chrome"}   # unreferenced "Silent Shutter Mode" / "Silent Control Dial" / "Silent Multi Controller"
+PK_OFF = 0x204                        # page kids array offset inside the nodes block
+TEXTS = {0x04f290: "PerfFix", 0x04f18c: "Look", 0x04f20b: "LogC3", 0x04f6d9: "Classic Chrome", 0x04f5b2: "PhotonBin 6MP"}   # unreferenced "Silent Shutter Mode" / "Silent Control Dial" / "Silent Multi Controller"
 LV_OFF = 1
+PB_STATE_OFF, PB_MAGIC = 0x9d00, 0x36424850  # libmprdummy rw page: PhotonBin state (../photonbin/pb_install.py)
 NOPT = 5                               # Look options: Off, LogC3, S-Log2, Black & White, Classic Chrome
 
 
@@ -129,7 +132,7 @@ def layout(g):
 def build(lay, outdir):
     subprocess.run([HERE + "/build3.sh", outdir, hex(lay["ptp"] + CAVE_OFF), hex(lay["obj"] + STATE_OFF),
                     hex(lay["vu"]), hex(lay["obj"] + WS_SLOT_OFF), hex(lay["mpd"] + LOOK_OFF),
-                    hex(lay["mpd"] + TABLES_OFF)], check=True)
+                    hex(lay["mpd"] + TABLES_OFF), hex(lay["mpd"] + PB_STATE_OFF)], check=True)
     code = open(outdir + "/payload.bin", "rb").read()
     if len(code) > CAVE_END - CAVE_OFF: die("payload too big")
     sym = {}
@@ -180,17 +183,22 @@ def regions(lay, code, sym, page, kids, cnt, entries, pf_state, pf_live):
     regs.append(("cave", lay["ptp"] + CAVE_OFF, bytes(len(code) + pad), code + bytes(pad), 4))
     nb = lay["obj"] + NODES_OFF
     vptr = lay["cc"] + CC_NODE_VPTR
-    # row A (PerfFix) +0x00, its On/Off +0x28/+0x50; row B (Look) +0x78, its 5 options +0xa0..+0x140;
-    # kids A +0x168 (2), kids B +0x170 (5), page kids +0x184
-    rA, onA, offA, rB = (nb + o for o in (0, 0x28, 0x50, 0x78))
-    opts = [nb + 0xa0 + 0x28 * i for i in range(NOPT)]
-    kA, kB, pk = nb + 0xa0 + 0x28 * NOPT, nb + 0xa8 + 0x28 * NOPT, nb + PK_OFF
+    # nodes, in order: row A (PerfFix) + On/Off, row B (Look) + NOPT options, row C (PhotonBin) + On/Off,
+    # then kids A[2], kids B[NOPT], kids C[2], page kids[cnt + 3]
     ON, OFF = lay["cc"] + CC_PROPS_ON, lay["cc"] + CC_PROPS_OFF
+    n_nodes = 3 + 1 + NOPT + 3
+    at = lambda k: nb + 0x28 * k
+    rA, onA, offA, rB = at(0), at(1), at(2), at(3)
+    opts = [at(4 + i) for i in range(NOPT)]
+    rC, onC, offC = at(4 + NOPT), at(5 + NOPT), at(6 + NOPT)
+    kA = at(n_nodes); kB = kA + 8; kC = kB + 4 * NOPT; pk = kC + 8
+    if pk - nb != PK_OFF: die("node layout mismatch")
     blob = node(vptr, kA, 2, sym["mm_row_props"]) + node(vptr, 0, 0, ON) + node(vptr, 0, 0, OFF) + \
         node(vptr, kB, NOPT, sym["mm_look_props"]) + \
         b"".join(node(vptr, 0, 0, sym["mm_look_opts"] + 8 * i) for i in range(NOPT)) + \
-        struct.pack("<2I", onA, offA) + struct.pack("<%dI" % NOPT, *opts) + struct.pack("<%dI" % (cnt + 2), *entries, rA, rB)
-    if len(blob) - 4 * (cnt + 2) != PK_OFF: die("node layout mismatch")
+        node(vptr, kC, 2, sym["mm_pb_props"]) + node(vptr, 0, 0, ON) + node(vptr, 0, 0, OFF) + \
+        struct.pack("<2I", onA, offA) + struct.pack("<%dI" % NOPT, *opts) + struct.pack("<2I", onC, offC) + \
+        struct.pack("<%dI" % (cnt + 3), *entries, rA, rB, rC)
     blob += bytes((-len(blob)) % 16)
     if NODES_OFF + len(blob) > 0x10e3000: die("nodes do not fit the .bss tail")
     regs.append(("nodes", nb, bytes(len(blob)), blob, 4))
@@ -201,7 +209,7 @@ def regions(lay, code, sym, page, kids, cnt, entries, pf_state, pf_live):
         regs.append(("vt_" + n, lay["vu"] + VT_AP + so, struct.pack("<I", lay["vu"] + orig), struct.pack("<I", sym[fn] | 1), 4))
     pa = lay["vu"] + page
     regs.append(("page_kids", pa + 4, struct.pack("<I", kids), struct.pack("<I", pk), 4))
-    regs.append(("page_cnt", pa + 8, struct.pack("<I", cnt), struct.pack("<I", cnt + 2), 4))
+    regs.append(("page_cnt", pa + 8, struct.pack("<I", cnt), struct.pack("<I", cnt + 3), 4))
     return regs
 
 
@@ -291,7 +299,7 @@ def main():
         nb = lay["obj"] + NODES_OFF
         ours = kids == nb + PK_OFF
         if ours:
-            cnt -= 2
+            cnt -= 3
             entries = struct.unpack("<%dI" % cnt, g.read(lay["pid"], kids, cnt * 4, tmp))
             # the stock array: the first entry of our copy tells us nothing, so read it from the file
             from_file = open(FWR + "/lib/viewUnified2.so", "rb").read()
@@ -308,7 +316,10 @@ def main():
         print("Look: magic_ok=%s applied=%s err=%d calls=%d froze_gamma=%d froze_mtx=%d mtx_written=%d saved_mtx=%s new_mtx=%s saved_gamma[0:4]=%s" % (
             lk[0] == LOOK_MAGIC, names.get(lk[1], lk[1]), lk[2], lk[3], lk[118], lk[119], lk[120],
             sg(lk[100:109]), sg(lk[109:118]), list(lk[4:8])))
-        print("page linked:", ours, "count(live)=%d" % (cnt + (2 if ours else 0)))
+        print("page linked:", ours, "count(live)=%d" % (cnt + (3 if ours else 0)))
+        pb = struct.unpack("<16I", g.read(lay["pid"], lay["mpd"] + PB_STATE_OFF, 64, tmp))
+        print("PhotonBin: installed=%s enabled=%d kernel=%d calls=%d binned=%d skipped=%d last_skip=%d last_in=%dx%d last_out_bytes=%d" % (
+            pb[0] == PB_MAGIC, pb[1], pb[2], pb[3], pb[4], pb[5], pb[6], pb[7] >> 16, pb[7] & 0xffff, pb[8]))
         vt = struct.unpack("<16I", g.read(lay["pid"], lay["vu"] + VT_AP, 64, tmp))
         for n, so, orig, fn in SLOTS:
             live = vt[so // 4]

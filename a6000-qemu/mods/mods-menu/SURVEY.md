@@ -16,7 +16,7 @@ check. "Camera" = tested on a real camera upstream.
 | menu_touch_full | yes | Impossible: the a6000 has no touch panel. |
 | silent_shutter_unlock | yes | Impossible: the a6000 has no Silent Shooting. |
 | silent_flash_unlock | yes | Impossible: depends on Silent Shooting. |
-| photon_bin_6mp (Option 1, RAW 2x2 binning) | yes (a6100) | **Medium, large effort.** The a6000 counterparts exist (libmpr `dcf_Exif::MakeRawMainIfds`, libObj `MakeRawInfoArea`, `ConPutWriteStill` at libmpr+0x716AB0), and the emulator writes ARWs, so it is testable. It needs the a6000 cRAW layout and a new hook. Option 3 (IMX284 sensor registers) does not apply. |
+| photon_bin_6mp (Option 1, RAW 2x2 binning) | yes (a6100) | **Ported** (`../photonbin`, Mods menu row "PhotonBin 6MP"): hook on libmpr `dcf_Lib::WriteRawFile`, 6048x4024 cRAW -> 3008x2008 14-bit, gain +0 EV because the a6000 has no WhiteLevel tag. Option 3 (IMX284 sensor registers) does not apply. |
 | wifisync | yes | Medium for the capture hook (ConPutWriteStill, reproduced byte for byte). The 5 GHz access-point bring-up is unverified and cannot be tested in the emulator. |
 | bitrate_boost | | Low. The a6000 encoder is a different stack (Mojito; XAVC S rows at av-cam VA 0x43BCD290 / 0x43BCC824, stock 50M). The table is found, but whether XAVC S runs CBR (which ignores the table) is unknown. The emulator does not encode. |
 | movie_nr | | Low. The NR code is found, but the a6000 has no CAMNRMOV/CAMNRSTL blocks. |

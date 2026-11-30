@@ -2,6 +2,8 @@
  *
  *   ProcId 0xF0  "PerfFix"  On/Off: switches the PerfFix stage-2 hooks (unchanged from stage 1)
  *   ProcId 0xF1  "Look"     Off / LogC3 / S-Log2 / Black & White / Classic Chrome, in the ISP
+ *   ProcId 0xF2  "PhotonBin 6MP"  On/Off: switches the PhotonBin RAW hook (../photonbin);
+ *                grayed out unless PhotonBin is installed (its state magic at mm_pb_addr)
  *
  * The live menu calls viewUnified2's CmnViewProcessDataMgr through its vtable (address
  * point viewUnified2+0x452e80). The installer replaces five slots with the handlers below.
@@ -33,6 +35,9 @@
 #define MM_NSLOT   4u
 #define MM_PROC_PF   0xF0
 #define MM_PROC_LOOK 0xF1
+#define MM_PROC_PB   0xF2
+#define MM_LABEL_PB    0x0204f5b2  /* unreferenced "Dual Video REC", relabelled "PhotonBin 6MP" */
+#define PB_MAGIC       0x36424850u /* "PHB6": struct pb_state in photonbin_a6000.c */
 #define MM_LABEL_PF    0x0204f290  /* unreferenced "Silent Shutter Mode", relabelled "PerfFix" */
 #define MM_LABEL_LOOK  0x0204f18c  /* unreferenced "Silent Control Dial", relabelled "Look" */
 #define MM_LABEL_LOGC3 0x0204f20b  /* unreferenced "Silent Multi Controller", relabelled "LogC3" */
@@ -51,6 +56,8 @@ struct mm_prop { int id, type, val; };
 struct mm_props { const struct mm_prop *list; int n; };
 static const struct mm_prop mm_pf_list[] = {
     { 0x0, 0, (int)MM_LABEL_PF }, { 0xB, 1, 2 }, { 0xC, 1, 0 }, { 0xE, 1, MM_PROC_PF } };
+static const struct mm_prop mm_pb_list[] = {
+    { 0x0, 0, (int)MM_LABEL_PB }, { 0xB, 1, 2 }, { 0xC, 1, 0 }, { 0xE, 1, MM_PROC_PB } };
 static const struct mm_prop mm_look_list[] = {
     { 0x0, 0, (int)MM_LABEL_LOOK }, { 0xB, 1, 2 }, { 0xC, 1, 0 }, { 0xE, 1, MM_PROC_LOOK } };
 #define OPT(lbl, v) { { 0x0, 0, (int)(lbl) }, { 0xB, 1, 0 }, { 0xC, 1, 2 }, { 0xF, 1, (v) }, { 0x10, 1, (v) } }
@@ -61,6 +68,7 @@ static const struct mm_prop mm_opt_bw[5] = OPT(MM_LABEL_BW, LV_BW);
 static const struct mm_prop mm_opt_chrome[5] = OPT(MM_LABEL_CHROME, LV_CHROME);
 __attribute__((used)) const struct mm_props mm_row_props = { mm_pf_list, 4 };
 __attribute__((used)) const struct mm_props mm_look_props = { mm_look_list, 4 };
+__attribute__((used)) const struct mm_props mm_pb_props = { mm_pb_list, 4 };
 /* children of the Look row, in display order */
 __attribute__((used)) const struct mm_props mm_look_opts[5] = {
     { mm_opt_off, 5 }, { mm_opt_logc3, 5 }, { mm_opt_slog2, 5 }, { mm_opt_bw, 5 }, { mm_opt_chrome, 5 } };
@@ -68,7 +76,7 @@ __attribute__((used)) const struct mm_props mm_look_opts[5] = {
 struct mm_state {
     uint32_t magic;
     uint32_t version;
-    uint32_t on[MM_NSLOT];       /* [0] PerfFix: 1 = on; [1] Look: current option value (installer sets 1 = Off) */
+    uint32_t on[MM_NSLOT];       /* [0] PerfFix: 1 = on; [1] Look: current option value (installer sets 1 = Off); [2] PhotonBin: 1 = on */
     uint32_t get_calls;
     uint32_t set_calls;
     uint32_t gray_calls;
@@ -162,6 +170,7 @@ LK_PRESET_STATIC const struct lk_preset lk_presets[LV_N] = {
 extern uint32_t mm_state_addr[] __attribute__((aligned(4)));
 extern uint32_t mm_ws_slot[] __attribute__((aligned(4)));   /* libObj .bss word: WidgetSystem* */
 extern uint32_t mm_look_addr[] __attribute__((aligned(4))); /* struct look */
+extern uint32_t mm_pb_addr[] __attribute__((aligned(4)));   /* struct pb_state: magic, enabled, ... */
 extern uint8_t mm_orig_get[], mm_orig_gray[], mm_orig_vgray[], mm_orig_inval[], mm_orig_set[];
 
 #define ST ((volatile struct mm_state *)mm_state_addr)
@@ -171,7 +180,7 @@ typedef int (*fn_get)(void *, int, int *);
 typedef int (*fn_id)(void *, int);
 typedef int (*fn_idv)(void *, int, int);
 
-static inline int ours(int id) { return id == MM_PROC_PF || id == MM_PROC_LOOK; }
+static inline int ours(int id) { return id == MM_PROC_PF || id == MM_PROC_LOOK || id == MM_PROC_PB; }
 
 #ifndef LK_STATIC
 #define LK_STATIC static
@@ -378,11 +387,12 @@ static void pf_set(uint32_t on)
 }
 
 static inline int look_ready(void) { return LK->magic == LK_MAGIC; }
+static inline int pb_ready(void) { return mm_pb_addr[0] == PB_MAGIC; }
 
 __attribute__((used)) int mm_get_value(void *mgr, int id, int *out) {
     if (ours(id) && ST->magic == MM_MAGIC) {
         ST->get_calls++;
-        if (out) *out = id == MM_PROC_LOOK ? (int)ST->on[1] : (ST->on[0] ? 0 : 1);
+        if (out) *out = id == MM_PROC_LOOK ? (int)ST->on[1] : (ST->on[id == MM_PROC_PB ? 2 : 0] ? 0 : 1);
         return 1;
     }
     return ((fn_get)(uintptr_t)mm_orig_get)(mgr, id, out);
@@ -391,7 +401,7 @@ __attribute__((used)) int mm_get_value(void *mgr, int id, int *out) {
 __attribute__((used)) int mm_is_gray(void *mgr, int id) {
     if (ours(id) && ST->magic == MM_MAGIC) {
         ST->gray_calls++;
-        return id == MM_PROC_LOOK && !look_ready();
+        return (id == MM_PROC_LOOK && !look_ready()) || (id == MM_PROC_PB && !pb_ready());
     }
     return ((fn_id)(uintptr_t)mm_orig_gray)(mgr, id);
 }
@@ -413,6 +423,10 @@ __attribute__((used)) int mm_set_value(void *mgr, int id, int v) {
         ST->seq++;
         if (id == MM_PROC_LOOK) {
             ST->on[1] = look_ready() ? look_set((uint32_t)v) : LV_OFF;
+        } else if (id == MM_PROC_PB) {
+            uint32_t on = (v == 0 && pb_ready()) ? 1u : 0u;
+            if (pb_ready()) ((volatile uint32_t *)mm_pb_addr)[1] = on;
+            ST->on[2] = on;
         } else {
             uint32_t on = (v == 0) ? 1u : 0u;
             ST->on[0] = on;

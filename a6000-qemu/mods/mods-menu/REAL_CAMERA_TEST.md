@@ -1,4 +1,4 @@
-# Real-camera test: Mods menu stage 3 (Look + PerfFix rows)
+# Real-camera test: Mods menu stage 3 (Look, PhotonBin 6MP, PerfFix rows)
 
 For an ILCE-6000 on firmware **3.21** only. RAM-only: nothing is written to flash, and a
 power cycle (or battery pull) returns the camera to stock. Stage 3 (`mm3_install.py`) replaces
@@ -15,6 +15,7 @@ MENU > Setup tab > page 6 gets two rows:
 | | S-Log2 | Sony S-Log2 tone curve, stock colours | upstream a6000 look kit (`make_hwgamma.py slog2`) |
 | | Black & White | stock tone curve, Rec.709 luma matrix (monochrome) | upstream a6000 look kit (`make_hwmatrix.py sat 0`) |
 | | Classic Chrome | upstream's Classic Chrome v2 S-curve, applied relative to the camera's live curve, and its colour matrix | upstream `mods/film_sims/classic_chrome` (same math, ported to the a6000 ISP) |
+| **PhotonBin 6MP** | On / Off | each RAW written as a 6 MP (3008x2008) 2x2-binned 14-bit ARW; the JPEG is unchanged. Needs `../photonbin/pb_install.py`; the row is grayed out without it | upstream `photon_bin_6mp` Option 1 (verified on a real ILCE-6100 upstream); see `../photonbin/README.md` |
 | **PerfFix** | On / Off | shorter UI animations (no visible effect on the a6000) | upstream `perf_fix` |
 
 All Look options use only the two ISP parts that upstream's a6000 look kit verified on a real
@@ -100,10 +101,30 @@ are not saved to Backup.bin and RAM is discarded, but please do it anyway.)
 | 5 | while restoring, a writer held bytes that were neither Sony's nor the patch | Values restored; that writer left alone |
 | 6 | unknown option value | No |
 
+## PhotonBin 6MP
+
+```sh
+cd ../photonbin
+python3 -I pb_install.py install --host $CAM --port 23 --adb      # MENU closed; must end with PB-OK installed
+```
+1. Quality RAW (or RAW+JPEG). Take a stock RAW at a high ISO (3200 or more) of a scene with fine detail and dark areas.
+2. MENU > Setup > page 6 > **PhotonBin 6MP** > On. Take the same shot.
+   Expected: the ARW is about 12.3 MB instead of about 24.6 MB, and the JPEG is unchanged. Note how long the camera
+   is busy after the shot (the 6 MP conversion runs before the file is written).
+3. Open both ARWs in your raw converter. The PhotonBin file should be 3008x2008 (about 3000x2000 visible), the
+   same brightness, and visibly less noisy when viewed at the same size.
+4. **PhotonBin 6MP** > Off, and shoot again: the ARW must be 24 MP again.
+5. `python3 -I pb_install.py status --host $CAM --port 23 --adb`: `binned` counts the converted shots. If
+   `skipped` grows, `last_skip` says why (2 source, 3 not stock 6048x4024 12-bit cRAW, 4 size, 5 no memory).
+6. Revert (not during a capture): `python3 -I pb_install.py revert --host $CAM --port 23 --adb`.
+
+If the camera hangs after a PhotonBin shot, pull the battery (RAM only). The file being written may be lost.
+
 ## Please send back
 
-1. `status` output with each option active, and with Off.
-2. The JPEG set from steps 2, 3 and 5 (same scene, same exposure) and the clip from step 4.
+1. `status` output with each Look option active, and with Off; `pb_install.py status` after the PhotonBin shots.
+2. The JPEG set from steps 2, 3 and 5 (same scene, same exposure) and the clip from step 4; the PhotonBin
+   ARW pair (24 MP and 6 MP, same scene and ISO), and how long the camera was busy after each.
 3. Whether the look shows on the LCD and in the EVF.
 4. Anything odd: slow menu, live-view flicker, colours that do not come back after Off.
 
