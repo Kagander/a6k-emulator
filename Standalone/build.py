@@ -75,6 +75,25 @@ def make_card_template():
         }))
 
 
+def make_app_icon():
+    """Render Tools/icon/make_icon.swift into Contents/Resources/AppIcon.icns (all macOS icon sizes)."""
+    with tempfile.TemporaryDirectory(prefix="a6k-icon-") as folder:
+        master = Path(folder) / "icon-1024.png"
+        run("swift", "-module-cache-path", "/tmp/a6k-swift-cache", WORKSPACE / "Tools/icon/make_icon.swift", master)
+        iconset = Path(folder) / "AppIcon.iconset"
+        iconset.mkdir()
+        for points in (16, 32, 128, 256, 512):
+            for scale in (1, 2):
+                pixels = points * scale
+                name = f"icon_{points}x{points}" + ("@2x" if scale == 2 else "") + ".png"
+                if pixels == 1024:
+                    shutil.copy2(master, iconset / name)
+                else:
+                    subprocess.run(["sips", "-z", str(pixels), str(pixels), str(master), "--out", str(iconset / name)],
+                                   check=True, stdout=subprocess.DEVNULL)
+        run("iconutil", "-c", "icns", iconset, "-o", RESOURCES / "AppIcon.icns")
+
+
 def main():
     for folder in (EXECUTABLE.parent, ENGINE / "bios"):
         folder.mkdir(parents=True, exist_ok=True)
@@ -82,6 +101,7 @@ def main():
         *(sorted(SOURCE.glob("*.swift"))), "-lz", "-o", EXECUTABLE)
     for name in ("camera-rear.png", "camera-top.png"):
         shutil.copy2(SOURCE / name, RESOURCES)
+    make_app_icon()
     for obsolete in ("camera.jpg", "camera-rear.jpg", "camera-top.jpg"):
         (RESOURCES / obsolete).unlink(missing_ok=True)
     # The web interface's page (Standalone/Web, without its protocol notes); stale files are removed.
@@ -133,6 +153,7 @@ def main():
             "CFBundleName": APP.stem, "CFBundlePackageType": "APPL",
             "CFBundleVersion": "1", "CFBundleShortVersionString": "1.0", "LSMinimumSystemVersion": "27.2",
             "NSHighResolutionCapable": True,
+            "CFBundleIconFile": "AppIcon",
             # An .apk opened with the app is installed into the guest.
             "CFBundleDocumentTypes": [{"CFBundleTypeName": "Android package", "CFBundleTypeExtensions": ["apk"],
                                        "CFBundleTypeRole": "Viewer", "LSHandlerRank": "Alternate"}],

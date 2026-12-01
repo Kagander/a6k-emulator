@@ -1,4 +1,4 @@
-# A6K Emulator
+# <img src="docs/icon.png" width="64" height="64" alt="" align="absmiddle"> A6K Emulator
 
 ![The emulator's clickable camera body, rear and top](docs/camera-body.png)
 

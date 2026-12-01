@@ -200,7 +200,7 @@ final class WebServer {
     /// A client whose unsent data exceeds this is too slow to keep.
     static let sendBacklogLimit = 64 << 20
     static let webFiles: Set<String> = ["style.css", "app.js", "icons.js", "camera.js", "camera.css", "docks.js",
-                                        "docks.css", "console.js", "console.css", "studio.js", "studio.css"]
+                                        "docks.css", "console.js", "console.css", "studio.js", "studio.css", "icon.png"]
     static let imageFiles: Set<String> = ["camera-rear.png", "camera-top.png"]
 
     let configuration: Configuration

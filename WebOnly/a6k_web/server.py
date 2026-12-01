@@ -51,7 +51,7 @@ CONNECTION_LIMIT = 64
 #: A client whose unsent data exceeds this is too slow to keep.
 SEND_BACKLOG_LIMIT = 64 << 20
 WEB_FILES = frozenset(["style.css", "app.js", "icons.js", "camera.js", "camera.css", "docks.js",
-                       "docks.css", "console.js", "console.css", "studio.js", "studio.css"])
+                       "docks.css", "console.js", "console.css", "studio.js", "studio.css", "icon.png"])
 IMAGE_FILES = frozenset(["camera-rear.png", "camera-top.png"])
 
 # Timeouts (seconds) and read size. Module constants so tests can shorten them.

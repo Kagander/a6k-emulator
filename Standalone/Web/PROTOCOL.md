@@ -26,6 +26,7 @@ frames are JPEG from the Mac app and PNG from a6k-web; the page names the type a
 | `Standalone/Web/style.css` | web core | Tokens and shared components (buttons, sections, readouts, …) |
 | `Standalone/Web/app.js` | web core | Connection, store, `A6K` API, toolbar, layout and dock resizing, keyboard, settings, shortcuts, menus, dialogs |
 | `Standalone/Web/icons.js` | web core | `A6K.icon(name)` inline SVG icons |
+| `Standalone/Web/icon.png` | — | the app icon (favicon), rendered by `Tools/icon/make_icon.swift` |
 | `Standalone/Web/camera.js`, `camera.css` | camera | Camera body (Rear/Top), LCD view, hotspots, dials, gestures, LCD, camera bar |
 | `Standalone/Web/docks.js`, `docks.css` | docks | Tools dock (Apps, Card, NAND, Checkpoints) and inspector dock |
 | `Standalone/Web/console.js`, `console.css` | console | Console strip: Shell, Logcat, Kernel, Engine, Monitor |

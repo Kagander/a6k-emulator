@@ -27,6 +27,7 @@ __pycache__/
 /Tools/ida/*
 !/Tools/ida/*.py
 !/Tools/ida/*.sh
+!/Tools/icon/
 
 # Private local camera data and build products.
 *.bin
