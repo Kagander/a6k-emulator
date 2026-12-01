@@ -48,6 +48,25 @@ The emulator's ISP registers are plain storage. It proves the mechanics, not the
 - Not covered: the emulator's stock colour matrix reads all zero, so no option wrote a matrix there
   (an all-zero matrix is skipped by design). On your camera the matrix is non-zero and will be written.
 
+## First real-camera run (2026-12-01, ILCE-6000 3.21)
+
+- Setup: OpenMemories-Tweak 0.11 installed with pmca (`sudo` needed on macOS in Mass Storage mode);
+  Wi-Fi through a phone hotspot (the first network blocked device-to-device traffic); Telnet + ADB on.
+- Transport: root commands over telnet, files over adb (`ADB=/path/to/adb`, `--adb`). The installers
+  end every telnet command with `exit`: without that, the camera's telnetd keeps one shell per command,
+  and a first attempt left about 470 stuck shells until the camera could not start new processes
+  (a power cycle cleared it). Raw telnet file pushes also mangle binary data; use adb.
+- Mods menu and PhotonBin installed (every region read back). The three rows appear on Setup page 6.
+- Look > LogC3: the live view goes flat. `status` read the stock matrix
+  `[1292,-180,-88,-44,1340,-272,-24,-108,1156]` (the same as upstream's a6000 docs) and the handler
+  wrote `[801,239,-16,9,1037,-22,-4,106,922]`, the AWG3 matrix upstream applied on its a6000.
+- PhotonBin 6MP: 3 frames binned, re-apply on the second call worked (`reapplied=2`). `_DSC6670.ARW`
+  (12,484,608 B): 3008x2008, 14-bit uncompressed, strip inside the file; channels R/Gr/Gb/B mean
+  1450/1866/1868/831, black floor 513, nothing clipped; a downscale of the RAW matches the camera's own
+  JPEG at r = 0.988 (flipped control -0.685). Off shots before and after were stock 24 MP.
+- Still open: other Look options in JPEGs, raw-converter support for the 6 MP file, high-ISO noise
+  comparison, PhotonBin processing time.
+
 ## You need
 
 - OpenMemories-Tweak on the camera with **Wi-Fi + Telnet + ADB** on, camera and Mac on the same network.
@@ -61,7 +80,7 @@ The emulator's ISP registers are plain storage. It proves the mechanics, not the
 CAM=192.168.x.y                       # the camera's IP
 adb connect $CAM:5555
 cd a6000-qemu/mods/mods-menu
-python3 -I mm3_install.py probe   --host $CAM --port 23 --adb     # read-only: must not say MM3-FAIL
+ADB=/path/to/platform-tools/adb python3 -I mm3_install.py probe   --host $CAM --port 23 --adb     # read-only: must not say MM3-FAIL
 python3 -I mm3_install.py install --host $CAM --port 23 --adb     # MENU closed; must end with MM3-OK installed
 ```
 

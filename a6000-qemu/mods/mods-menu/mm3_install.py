@@ -32,6 +32,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 EMU = os.path.abspath(os.path.join(HERE, "..", ".."))   # a6000-qemu/
 FWR = EMU + "/firmware/unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha15_unpacked_unpacked"
 SHELL = [sys.executable, "-I", EMU + "/tools/a6kshell.py"]
+ADB = os.environ.get("ADB", "adb")          # Android platform-tools adb (real camera only)
 GD = "/android/a6k/mm3"
 
 STATE_OFF, STATE_SIZE = 0x10e2c20, 64
@@ -75,23 +76,76 @@ def md5(b):
     return hashlib.md5(b).hexdigest()
 
 
+def telnet_run(host, port, command, timeout=120):
+    """Run one command in the camera's telnet shell and make that shell exit afterwards.
+    (a6kshell just closes the socket; the camera's telnetd then keeps the shell alive, and
+    hundreds of leftover shells starve the camera of processes.)"""
+    import socket, time
+    sk = socket.create_connection((host, port), timeout=10)
+    sk.settimeout(0.2)
+    buf, end = b"", time.time() + timeout
+    def rd(until):
+        nonlocal buf
+        while time.time() < end:
+            try:
+                d = sk.recv(65536)
+                if not d: break
+                buf += d
+            except socket.timeout:
+                pass
+            if until.search(buf): return True
+        return False
+    t0 = time.time()                                  # let the login banner / prompt arrive
+    while time.time() - t0 < 0.6:
+        try:
+            if not sk.recv(65536): break
+        except socket.timeout:
+            pass
+    sk.sendall(('echo @@B""G; %s; echo "@@E""ND=$?"; exit\r' % command).encode())
+    ok = rd(re.compile(rb"@@END=(\d+)\r?\n"))
+    sk.close()
+    if not ok: die("no reply from the camera shell for: " + command[:60])
+    m = re.search(rb"@@END=(\d+)\r?\n", buf); b = re.search(rb"@@BG\r?\n", buf)
+    out = buf[(b.end() if b else 0):m.start()].replace(b"\r\n", b"\n").decode("latin1")
+    return out, int(m.group(1))
+
+
 class G:
-    def __init__(s, port, host=None, adb=False): s.port, s.host, s.adb = port, host, adb
+    def __init__(s, port, host=None, adb=False):
+        s.port, s.host, s.adb = port, host, adb
+        s.serial = "%s:5555" % host if host else None
+        if adb and not host: die("--adb needs --host")
+        if adb: subprocess.run([ADB, "connect", s.serial], capture_output=True, text=True)
     def _c(s, args, timeout=120):
+        if s.host and args[0] == "run":
+            return telnet_run(s.host, int(s.port), args[1], timeout)
         h = ["--host", s.host] if s.host else []
         p = subprocess.run(SHELL + h + ["--port", s.port, "--timeout", str(timeout)] + args, capture_output=True, text=True)
         return p.stdout, p.returncode
     def _adb(s, args):
-        p = subprocess.run(["adb"] + args, capture_output=True, text=True)
+        p = subprocess.run([ADB, "-s", s.serial] + args, capture_output=True, text=True)
         return p.stdout + p.stderr, p.returncode
     def run(s, cmd, timeout=120):
         out, rc = s._c(["run", cmd], timeout)
         if "no shell on the socket" in out: die("guest shell not reachable")
         return out, rc
     def push(s, src, dst):
+        if s.host and not s.adb:
+            return s.push_echo(src, dst)
         # adb's / is the camera shell's /android
         out, rc = s._adb(["push", src, dst[len("/android"):]]) if s.adb else s._c(["push", src, dst])
         if rc: die("push failed: " + out)
+    def push_echo(s, src, dst):
+        """Telnet without adb: a raw telnet stream mangles NUL/0xFF bytes, so write the file with
+        `echo -ne '\\xHH..'`, one <= 120-byte chunk per command (longer lines are dropped on the
+        camera); all-zero files are made with dd. Callers check the md5 afterwards."""
+        data = open(src, "rb").read()
+        if not any(data):
+            s.run("dd if=/dev/zero of=%s bs=%d count=1 2>/dev/null" % (dst, len(data)) if data else ": > %s" % dst)
+            return
+        s.run("rm -f %s" % dst)
+        for i in range(0, len(data), 120):
+            s.run("echo -ne '%s' >> %s" % ("".join("\\x%02x" % b for b in data[i:i + 120]), dst))
     def pull(s, src, dst):
         out, rc = s._adb(["pull", src[len("/android"):], dst]) if s.adb else s._c(["pull", src, dst])
         if rc: die("pull failed: " + out)
@@ -257,7 +311,7 @@ def gen(lay, regs, mode):
 
 
 def push_blobs(g, files, tmp):
-    g.run("mkdir -p %s; rm -f %s/*" % (GD, GD))
+    g.run("mkdir -p %s; rm -f %s/*; chmod 777 /android/a6k %s" % (GD, GD, GD))   # adb pushes as uid 2000
     for fn, data in files:
         p = os.path.join(tmp, fn); open(p, "wb").write(data); g.push(p, GD + "/" + fn)
     out, _ = g.run("cd %s && busybox md5sum %s" % (GD, " ".join(fn for fn, _ in files)))
